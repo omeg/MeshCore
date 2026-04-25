@@ -425,7 +425,7 @@ public:
     } else if (strcmp(command, "clock") == 0) {    // show current time
       uint32_t now = getRTCClock()->getCurrentTime();
       DateTime dt = DateTime(now);
-      Serial.printf(   "%02d:%02d - %d/%d/%d UTC\n", dt.hour(), dt.minute(), dt.day(), dt.month(), dt.year());
+      Serial.printf(   "%04d-%02d-%02d %02d:%02d:%02d UTC\n", dt.year(), dt.month(), dt.day(), dt.hour(), dt.minute(), dt.second());
     } else if (memcmp(command, "time ", 5) == 0) {  // set time (to epoch seconds)
       uint32_t secs = _atoi(&command[5]);
       setClock(secs);

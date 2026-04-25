@@ -454,8 +454,7 @@ const char *MyMesh::getLogDateTime() {
   static char tmp[32];
   uint32_t now = getRTCClock()->getCurrentTime();
   DateTime dt = DateTime(now);
-  sprintf(tmp, "%02d:%02d:%02d - %d/%d/%d U", dt.hour(), dt.minute(), dt.second(), dt.day(), dt.month(),
-          dt.year());
+  sprintf(tmp, "%04d-%02d-%02d %02d:%02d:%02d UTC", dt.year(), dt.month(), dt.day(), dt.hour(), dt.minute(), dt.second());
   return tmp;
 }
 
