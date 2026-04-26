@@ -11,10 +11,6 @@
 #define FIRMWARE_BUILD_DATE "19 Apr 2026"
 #endif
 
-#ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "v1.15.0"
-#endif
-
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
 #include <InternalFileSystem.h>
 #elif defined(RP2040_PLATFORM)

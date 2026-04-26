@@ -37,10 +37,6 @@
   #define FIRMWARE_BUILD_DATE   "19 Apr 2026"
 #endif
 
-#ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.15.0"
-#endif
-
 #define FIRMWARE_ROLE "sensor"
 
 #define MAX_SEARCH_RESULTS      8

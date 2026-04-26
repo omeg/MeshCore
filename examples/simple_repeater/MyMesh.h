@@ -72,10 +72,6 @@ struct NeighbourInfo {
   #define FIRMWARE_BUILD_DATE   "19 Apr 2026"
 #endif
 
-#ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.15.0"
-#endif
-
 #define FIRMWARE_ROLE "repeater"
 
 #define PACKET_LOG_FILE  "/packet_log"
