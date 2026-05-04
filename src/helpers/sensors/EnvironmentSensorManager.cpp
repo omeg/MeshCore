@@ -119,6 +119,12 @@ static Adafruit_VL53L0X VL53L0X;
 static RAK12035_SoilMoisture RAK12035;
 #endif
 
+#if ENV_INCLUDE_VEML7700
+#define TELEM_VEML7700_ADDRESS 0x10
+#include "Adafruit_VEML7700.h"
+static Adafruit_VEML7700 VEML7700;
+#endif
+
 #if ENV_INCLUDE_GPS && defined(RAK_BOARD) && !defined(RAK_WISMESH_TAG)
 #define RAK_WISBLOCK_GPS
 #endif
@@ -431,6 +437,28 @@ static void query_rak12035(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 }
 #endif
 
+#if ENV_INCLUDE_VEML7700
+static uint8_t init_veml7700(TwoWire* wire, uint8_t) {
+  bool ok = VEML7700.begin(wire);
+  // TODO: configurable params
+  VEML7700.setIntegrationTime(VEML7700_IT_100MS, /*wait=*/false);
+  VEML7700.setGain(VEML7700_GAIN_1);
+  VEML7700.enable(false); // shutdown, will wake in the main loop
+  return ok;
+}
+
+// We wake the sensor periodically in the main loop, wait for the integration
+// time and then sleep again. This way we don't need to do a blocking wait
+// for integration here.
+static void query_veml7700(uint8_t ch, uint8_t /*subch*/, CayenneLPP& lpp) {
+  // TODO: configurable range/autogain to fit more precision in 2 bytes
+  float lux = VEML7700.readLux(VEML_LUX_NORMAL_NOWAIT);
+  // This returns last cached integration value (updated every ENV_VEML7700_POLL_INTERVAL).
+  lpp.addLuminosity(ch, (uint32_t)lux);
+  // Waking/sleeping is managed in the sensor loop below.
+}
+#endif
+
 // ============================================================
 // Sensor descriptor table
 //
@@ -496,6 +524,9 @@ static const SensorDef SENSOR_TABLE[] = {
 #endif
 #if ENV_INCLUDE_RAK12035
   { TELEM_RAK12035_ADDRESS,"RAK12035",     init_rak12035, query_rak12035 },
+#endif
+#ifdef ENV_INCLUDE_VEML7700
+  { TELEM_VEML7700_ADDRESS,"VEML7700",     init_veml7700, query_veml7700 },
 #endif
   { 0, nullptr, nullptr, nullptr }  // sentinel — keeps the array non-empty
 };
@@ -782,9 +813,26 @@ void EnvironmentSensorManager::stop_gps() {
 }
 
 void EnvironmentSensorManager::loop() {
-  static long next_gps_update = 0;
+  #if ENV_INCLUDE_VEML7700
+  // Wake-sleep cycle so measurements can be done in the background
+  // without blocking on query.
+  static long next_veml7700_wake = 0;
+  static long next_veml7700_sleep = 0;
+
+  if (millis() > next_veml7700_wake) {
+    VEML7700.enable(true);
+    next_veml7700_wake = millis() + ENV_VEML7700_POLL_INTERVAL;
+    next_veml7700_sleep = millis() + 110; // TODO: make configurable
+  }
+
+  if (next_veml7700_sleep != 0 && millis() > next_veml7700_sleep) {
+    VEML7700.enable(false);
+    next_veml7700_sleep = 0;
+  }
+  #endif
 
   #if ENV_INCLUDE_GPS
+  static long next_gps_update = 0;
   if (gps_active) {
     _location->loop();
   }
