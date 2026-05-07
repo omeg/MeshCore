@@ -438,13 +438,16 @@ static void query_rak12035(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 #endif
 
 #if ENV_INCLUDE_VEML7700
+static bool veml7700_present = false;
 static uint8_t init_veml7700(TwoWire* wire, uint8_t) {
-  bool ok = VEML7700.begin(wire);
+  veml7700_present = VEML7700.begin(wire);
+  if (veml7700_present) {
   // TODO: configurable params
   VEML7700.setIntegrationTime(VEML7700_IT_100MS, /*wait=*/false);
   VEML7700.setGain(VEML7700_GAIN_1);
   VEML7700.enable(false); // shutdown, will wake in the main loop
-  return ok;
+  }
+  return veml7700_present;
 }
 
 // We wake the sensor periodically in the main loop, wait for the integration
@@ -814,6 +817,7 @@ void EnvironmentSensorManager::stop_gps() {
 
 void EnvironmentSensorManager::loop() {
   #if ENV_INCLUDE_VEML7700
+  if (veml7700_present) {
   // Wake-sleep cycle so measurements can be done in the background
   // without blocking on query.
   static long next_veml7700_wake = 0;
@@ -828,6 +832,7 @@ void EnvironmentSensorManager::loop() {
   if (next_veml7700_sleep != 0 && millis() > next_veml7700_sleep) {
     VEML7700.enable(false);
     next_veml7700_sleep = 0;
+    }
   }
   #endif
 
