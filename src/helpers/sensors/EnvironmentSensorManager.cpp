@@ -872,6 +872,7 @@ void EnvironmentSensorManager::stop_gps() {
   MESH_DEBUG_PRINTLN("Stop GPS is N/A on this board. Actual GPS state unchanged");
   #endif
 }
+#endif // ENV_INCLUDE_GPS
 
 void EnvironmentSensorManager::loop() {
   #if ENV_INCLUDE_RAK12005
@@ -945,6 +946,5 @@ void EnvironmentSensorManager::loop() {
     }
     next_gps_update = millis() + (gps_update_interval_sec * 1000);
   }
-  #endif
+  #endif // ENV_INCLUDE_GPS
 }
-#endif
