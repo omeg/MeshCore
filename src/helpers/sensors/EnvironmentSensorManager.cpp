@@ -618,7 +618,7 @@ bool EnvironmentSensorManager::begin() {
     }
     MESH_DEBUG_PRINTLN("Found %s at address: %02X", def.name, def.address);
     for (uint8_t sub = 0; sub < n && _active_sensor_count < MAX_ACTIVE_SENSORS; sub++) {
-      _active_sensors[_active_sensor_count++] = { def.query, sub };
+      _active_sensors[_active_sensor_count++] = { def.query, sub, def.name };
     }
   }
 
@@ -628,7 +628,7 @@ bool EnvironmentSensorManager::begin() {
   if (_active_sensor_count < MAX_ACTIVE_SENSORS && init_rak12005()) {
     rak12005_present = true;
     MESH_DEBUG_PRINTLN("RAK12005 rain sensor configured on pin %d", TELEM_RAK12005_PIN);
-    _active_sensors[_active_sensor_count++] = { query_rak12005, 0 };
+    _active_sensors[_active_sensor_count++] = { query_rak12005, 0, "RAK12005" };
   }
 #endif
 
@@ -704,6 +704,18 @@ bool EnvironmentSensorManager::setSettingValue(const char* name, const char* val
   }
   #endif
   return false;  // not supported
+}
+
+// channel layout is the same as in querySensors()
+const char* EnvironmentSensorManager::getChannelName(uint8_t channel) {
+  if (channel <= TELEM_CHANNEL_SELF)
+    return NULL;
+
+  int idx = (int)channel - (TELEM_CHANNEL_SELF + 1);
+  if (idx < 0 || idx >= _active_sensor_count)
+    return NULL;
+
+  return _active_sensors[idx].name;
 }
 
 #if ENV_INCLUDE_GPS

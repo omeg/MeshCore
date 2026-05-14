@@ -24,6 +24,9 @@ public:
   virtual bool setSettingValue(const char* name, const char* value) { return false; }
   virtual LocationProvider* getLocationProvider() { return NULL; }
 
+  // Return human-readable name for this channel.
+  virtual const char* getChannelName(uint8_t channel) { return NULL; }
+
   // Helper functions to manage setting by keys (useful in many places ...)
   const char* getSettingByKey(const char* key) {
     int num = getNumSettings();
