@@ -125,6 +125,29 @@ static RAK12035_SoilMoisture RAK12035;
 static Adafruit_VEML7700 VEML7700;
 #endif
 
+#if ENV_INCLUDE_RAK12005
+// RAK12005 rain detector. Assumed present if enabled.
+// TODO: enable/disable and set pin via CLI.
+// For RAK4631 on RAK19007, TELEM_RAK12005_PIN=WB_IO6
+#ifndef TELEM_RAK12005_PIN
+#error "ENV_INCLUDE_RAK12005=1 requires -D TELEM_RAK12005_PIN=<pin>"
+#endif
+#ifndef TELEM_RAK12005_POLL_INTERVAL
+#define TELEM_RAK12005_POLL_INTERVAL 1000
+#endif
+#ifndef TELEM_RAK12005_DEBOUNCE_SAMPLES
+#define TELEM_RAK12005_DEBOUNCE_SAMPLES 5
+#endif
+#if TELEM_RAK12005_DEBOUNCE_SAMPLES < 1 || TELEM_RAK12005_DEBOUNCE_SAMPLES > 8
+#error "TELEM_RAK12005_DEBOUNCE_SAMPLES must be >= 1 and <= 8"
+#endif
+
+static bool rak12005_present = false;
+static uint8_t rak12005_samples = 0; // rolling shift register: bit 0 = newest
+static uint8_t rak12005_count = 0; // samples accumulated
+static uint8_t rak12005_state = 0; // latest debounced value
+#endif
+
 #if ENV_INCLUDE_GPS && defined(RAK_BOARD) && !defined(RAK_WISMESH_TAG)
 #define RAK_WISBLOCK_GPS
 #endif
@@ -460,6 +483,19 @@ static void query_veml7700(uint8_t ch, uint8_t /*subch*/, CayenneLPP& lpp) {
   lpp.addLuminosity(ch, (uint32_t)lux);
   // Waking/sleeping is managed in the sensor loop below.
 }
+
+#if ENV_INCLUDE_RAK12005
+static bool init_rak12005() {
+  pinMode(TELEM_RAK12005_PIN, INPUT);
+  rak12005_samples = 0;
+  rak12005_count = 0;
+  rak12005_state = 0;
+  return true;
+}
+
+static void query_rak12005(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  lpp.addDigitalInput(ch, rak12005_state);
+}
 #endif
 
 // ============================================================
@@ -585,6 +621,16 @@ bool EnvironmentSensorManager::begin() {
       _active_sensors[_active_sensor_count++] = { def.query, sub };
     }
   }
+
+#if ENV_INCLUDE_RAK12005
+  // Non-I2C sensor: register a channel after the scanned bus sensors so its
+  // LPP channel slot is deterministic relative to detected hardware.
+  if (_active_sensor_count < MAX_ACTIVE_SENSORS && init_rak12005()) {
+    rak12005_present = true;
+    MESH_DEBUG_PRINTLN("RAK12005 rain sensor configured on pin %d", TELEM_RAK12005_PIN);
+    _active_sensors[_active_sensor_count++] = { query_rak12005, 0 };
+  }
+#endif
 
   return true;
 }
@@ -816,6 +862,29 @@ void EnvironmentSensorManager::stop_gps() {
 }
 
 void EnvironmentSensorManager::loop() {
+  #if ENV_INCLUDE_RAK12005
+  if (rak12005_present) {
+    static uint32_t rak12005_next_poll = 0;
+    uint32_t now = millis();
+    if ((int32_t)(now - rak12005_next_poll) >= 0) {
+      int raw = digitalRead(TELEM_RAK12005_PIN);
+      uint8_t wet = raw == HIGH;
+      rak12005_samples = (uint8_t)((rak12005_samples << 1) | (wet & 1u));
+      if (rak12005_count < TELEM_RAK12005_DEBOUNCE_SAMPLES)
+        rak12005_count++;
+      // Majority vote across the most recent samples. Until the buffer is
+      // full we keep the previous debounced state to avoid a half-window
+      // false reading at boot.
+      if (rak12005_count >= TELEM_RAK12005_DEBOUNCE_SAMPLES) {
+        uint8_t mask = (uint8_t)((1u << TELEM_RAK12005_DEBOUNCE_SAMPLES) - 1u);
+        uint8_t ones = (uint8_t)__builtin_popcount(rak12005_samples & mask);
+        rak12005_state = (uint8_t)((ones * 2u > TELEM_RAK12005_DEBOUNCE_SAMPLES) ? 1 : 0);
+      }
+      rak12005_next_poll = now + TELEM_RAK12005_POLL_INTERVAL;
+    }
+  }
+  #endif
+
   #if ENV_INCLUDE_VEML7700
   if (veml7700_present) {
   // Wake-sleep cycle so measurements can be done in the background
