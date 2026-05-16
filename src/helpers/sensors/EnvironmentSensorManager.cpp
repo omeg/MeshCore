@@ -461,28 +461,144 @@ static void query_rak12035(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 #endif
 
 #if ENV_INCLUDE_VEML7700
+
+// minimum time between wake events
+#ifndef ENV_VEML7700_MIN_WAKE_INTERVAL
+#define ENV_VEML7700_MIN_WAKE_INTERVAL 1000
+#endif
+
 static bool veml7700_present = false;
+
+// most recently integrated reading, updated in loop()
+static float veml7700_last_lux = 0.0f;
+
+// Sensitivity ladder for auto-tuning: ordered from most sensitive (fast saturation,
+// best low-light resolution) to least sensitive (won't saturate even in direct sun).
+// wait_ms covers a full integration window plus the ~2x-IT settling time the
+// Adafruit lib documents.
+struct Veml7700CfgTable {
+  uint8_t  gain;
+  uint8_t  it;
+  uint16_t wait_ms;
+};
+
+static constexpr Veml7700CfgTable VEML7700_LADDER[] = {
+  { VEML7700_GAIN_2,   VEML7700_IT_800MS, 1700 },
+  { VEML7700_GAIN_2,   VEML7700_IT_400MS,  850 },
+  { VEML7700_GAIN_2,   VEML7700_IT_200MS,  430 },
+  { VEML7700_GAIN_2,   VEML7700_IT_100MS,  210 },
+  { VEML7700_GAIN_1,   VEML7700_IT_100MS,  210 }, // baseline default
+  { VEML7700_GAIN_1_4, VEML7700_IT_100MS,  210 },
+  { VEML7700_GAIN_1_8, VEML7700_IT_100MS,  210 },
+  { VEML7700_GAIN_1_8, VEML7700_IT_50MS,   110 },
+  { VEML7700_GAIN_1_8, VEML7700_IT_25MS,    60 },
+};
+
+static constexpr uint8_t VEML7700_LADDER_LEN  = sizeof(VEML7700_LADDER) / sizeof(VEML7700_LADDER[0]);
+static constexpr uint8_t VEML7700_LADDER_INIT = 4;  // index of baseline (gain=1, IT=100ms)
+
+// ALS raw count thresholds for stepping. Hysteresis prevents oscillation between
+// adjacent rungs when illumination is borderline.
+static constexpr uint16_t VEML7700_ALS_HIGH = 58000; // ~88% of full scale -> step less sensitive
+static constexpr uint16_t VEML7700_ALS_LOW  =   100; // ~0.15% of full scale -> step more sensitive
+
+static uint8_t veml7700_cfg_idx = VEML7700_LADDER_INIT;
+
+static void veml7700_apply_sensitivity() {
+  const Veml7700CfgTable& cfg = VEML7700_LADDER[veml7700_cfg_idx];
+  VEML7700.setGain(cfg.gain);
+  VEML7700.setIntegrationTime(cfg.it, /*wait=*/false);
+}
+
+static uint16_t veml7700_wait_ms() {
+  return VEML7700_LADDER[veml7700_cfg_idx].wait_ms;
+}
+
+// Step one rung toward higher/lower sensitivity based on the latest ALS count.
+// Returns true if the ladder index changed (caller should re-apply settings).
+static bool veml7700_auto_tune(uint16_t raw_als) {
+  if (raw_als >= VEML7700_ALS_HIGH && veml7700_cfg_idx + 1 < VEML7700_LADDER_LEN) {
+    veml7700_cfg_idx++;
+    return true;
+  }
+
+  if (raw_als <= VEML7700_ALS_LOW && veml7700_cfg_idx > 0) {
+    veml7700_cfg_idx--;
+    return true;
+  }
+
+  return false;
+}
+
+// 16-bit normalized pseudo-float for luminosity (IEEE-754 style).
+// Used by telemetry log. Layout:
+//   bits 15..11 = biased exponent (0..31)
+//   bits 10..0  = mantissa fraction (0..2047), with implicit leading 1
+//   value (lux) = (1 + mantissa/2048) * 2^(exp - LUX_FP_EXP_BIAS)
+// Relative precision: ~1 part in 2048 across the whole range (~9.8e-4 to ~4.2e6 lx):
+// ~5e-4 lx at 1 lx, ~0.05 lx at 100 lx, ~5 lx at 10 klx.
+// Encoded 0x0000 means no reading / sensor absent. Positive inputs
+// below ~2^-10 lx underflow to it, which is well below the VEML7700 noise floor.
+constexpr uint8_t LUX_FP_EXP_BIAS = 10;
+
+static uint16_t encodeLuminosityFP(float lux) {
+  if (lux <= 0.0f)
+    return 0;
+
+  int exp = 0;
+  // frexpf decomposes lux = frac * 2^exp with frac in [0.5, 1.0). Renormalize
+  // to the IEEE-style form value = (1 + mantissa_frac) * 2^exp_norm so the
+  // leading bit becomes implicit.
+  float frac = frexpf(lux, &exp);
+  exp -= 1;
+  frac *= 2.0f;  // now in [1.0, 2.0)
+  int biased = exp + LUX_FP_EXP_BIAS;
+  if (biased < 0)
+    return 0;  // underflow -> "off"
+
+  if (biased > 31)
+    return (uint16_t)((31u << 11) | 2047u);  // saturate to max
+
+  uint32_t mantissa = (uint32_t)((frac - 1.0f) * 2048.0f + 0.5f);
+  // Rounding can push mantissa to exactly 2048; promote it into the next exp.
+  if (mantissa >= 2048u) {
+    mantissa = 0;
+    biased++;
+    if (biased > 31)
+      return (uint16_t)((31u << 11) | 2047u);
+  }
+
+  return (uint16_t)(((uint16_t)biased << 11) | (uint16_t)mantissa);
+}
+
 static uint8_t init_veml7700(TwoWire* wire, uint8_t) {
   veml7700_present = VEML7700.begin(wire);
   if (veml7700_present) {
-  // TODO: configurable params
-  VEML7700.setIntegrationTime(VEML7700_IT_100MS, /*wait=*/false);
-  VEML7700.setGain(VEML7700_GAIN_1);
+    veml7700_cfg_idx = VEML7700_LADDER_INIT;
+    veml7700_apply_sensitivity();
+    // Take one reading immediately. We don't auto-tune here — the lone seed
+    // sample might not be representative; the loop converges within a few
+    // poll intervals.
+    veml7700_last_lux = VEML7700.readLux(VEML_LUX_NORMAL);
   VEML7700.enable(false); // shutdown, will wake in the main loop
   }
   return veml7700_present;
 }
 
-// We wake the sensor periodically in the main loop, wait for the integration
-// time and then sleep again. This way we don't need to do a blocking wait
-// for integration here.
+// return last-read value
 static void query_veml7700(uint8_t ch, uint8_t /*subch*/, CayenneLPP& lpp) {
-  // TODO: configurable range/autogain to fit more precision in 2 bytes
-  float lux = VEML7700.readLux(VEML_LUX_NORMAL_NOWAIT);
-  // This returns last cached integration value (updated every ENV_VEML7700_POLL_INTERVAL).
-  lpp.addLuminosity(ch, (uint32_t)lux);
-  // Waking/sleeping is managed in the sensor loop below.
+  uint32_t int_lux = veml7700_last_lux > 0.0f ? (uint32_t)(veml7700_last_lux + 0.5f) : 0u;
+  if (int_lux > UINT16_MAX)
+    int_lux = UINT16_MAX; // LPP_LUMINOSITY is 2 bytes
+  lpp.addLuminosity(ch, int_lux);
 }
+
+uint16_t EnvironmentSensorManager::getCachedLuminosityFP() {
+  return encodeLuminosityFP(veml7700_last_lux);
+}
+#else
+uint16_t EnvironmentSensorManager::getCachedLuminosityFP() { return 0; }
+#endif
 
 #if ENV_INCLUDE_RAK12005
 static bool init_rak12005() {
@@ -564,7 +680,7 @@ static const SensorDef SENSOR_TABLE[] = {
 #if ENV_INCLUDE_RAK12035
   { TELEM_RAK12035_ADDRESS,"RAK12035",     init_rak12035, query_rak12035 },
 #endif
-#ifdef ENV_INCLUDE_VEML7700
+#if ENV_INCLUDE_VEML7700
   { TELEM_VEML7700_ADDRESS,"VEML7700",     init_veml7700, query_veml7700 },
 #endif
   { 0, nullptr, nullptr, nullptr }  // sentinel — keeps the array non-empty
@@ -900,20 +1016,44 @@ void EnvironmentSensorManager::loop() {
 
   #if ENV_INCLUDE_VEML7700
   if (veml7700_present) {
-  // Wake-sleep cycle so measurements can be done in the background
-  // without blocking on query.
-  static long next_veml7700_wake = 0;
-  static long next_veml7700_sleep = 0;
+    // wake, integrate, read, sleep cycle
+    static uint32_t veml7700_next_wake = 0;
+    static uint32_t veml7700_next_sleep = 0;
+    static bool veml7700_sleep_pending = false;
 
-  if (millis() > next_veml7700_wake) {
+    uint32_t now = millis();
+    if ((int32_t)(now - veml7700_next_wake) >= 0) {
     VEML7700.enable(true);
-    next_veml7700_wake = millis() + ENV_VEML7700_POLL_INTERVAL;
-    next_veml7700_sleep = millis() + 110; // TODO: make configurable
-  }
+      // Per the Adafruit_VEML7700 lib's readWait(): the data register isn't
+      // reliably updated until ~2x the integration time after wake.
+      // veml7700_wait_ms() tracks the current ladder entry so longer integrations
+      // (up to 800 ms) self-extend the window.
+      uint32_t wait_ms = veml7700_wait_ms();
+      // Wake interval floor: at least ENV_VEML7700_MIN_WAKE_INTERVAL, and at
+      // least the integration window plus slack so the sensor finishes a
+      // cycle before we try to wake it again.
+      uint32_t interval = ENV_VEML7700_POLL_INTERVAL;
+      if (interval < ENV_VEML7700_MIN_WAKE_INTERVAL)
+        interval = ENV_VEML7700_MIN_WAKE_INTERVAL;
 
-  if (next_veml7700_sleep != 0 && millis() > next_veml7700_sleep) {
+      if (interval < wait_ms + 50)
+        interval = wait_ms + 50;
+
+      veml7700_next_wake = now + interval;
+      veml7700_next_sleep = now + wait_ms;
+      veml7700_sleep_pending = true;
+    }
+
+    if (veml7700_sleep_pending && (int32_t)(millis() - veml7700_next_sleep) >= 0) {
+      veml7700_last_lux = VEML7700.readLux(VEML_LUX_NORMAL_NOWAIT);
+      // readALS reads the same data register readLux just used; no extra I2C
+      // transaction kicks off another integration. Step the ladder once per
+      // cycle so the NEXT integration uses better-suited settings.
+      uint16_t raw_als = VEML7700.readALS(/*wait=*/false);
+      if (veml7700_auto_tune(raw_als))
+        veml7700_apply_sensitivity();
     VEML7700.enable(false);
-    next_veml7700_sleep = 0;
+      veml7700_sleep_pending = false;
     }
   }
   #endif
