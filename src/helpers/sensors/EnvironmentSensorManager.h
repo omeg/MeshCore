@@ -13,7 +13,7 @@ protected:
   struct ActiveSensor {
     void       (*query)(uint8_t channel, uint8_t sub_channel, CayenneLPP& telemetry);
     uint8_t     sub_channel;
-const char* name;
+    const char* name;
   };
 
   ActiveSensor _active_sensors[MAX_ACTIVE_SENSORS];

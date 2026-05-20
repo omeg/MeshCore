@@ -580,7 +580,7 @@ static uint8_t init_veml7700(TwoWire* wire, uint8_t) {
     // sample might not be representative; the loop converges within a few
     // poll intervals.
     veml7700_last_lux = VEML7700.readLux(VEML_LUX_NORMAL);
-  VEML7700.enable(false); // shutdown, will wake in the main loop
+    VEML7700.enable(false); // shutdown, will wake in the main loop
   }
   return veml7700_present;
 }
@@ -1023,7 +1023,7 @@ void EnvironmentSensorManager::loop() {
 
     uint32_t now = millis();
     if ((int32_t)(now - veml7700_next_wake) >= 0) {
-    VEML7700.enable(true);
+      VEML7700.enable(true);
       // Per the Adafruit_VEML7700 lib's readWait(): the data register isn't
       // reliably updated until ~2x the integration time after wake.
       // veml7700_wait_ms() tracks the current ladder entry so longer integrations
@@ -1052,7 +1052,7 @@ void EnvironmentSensorManager::loop() {
       uint16_t raw_als = VEML7700.readALS(/*wait=*/false);
       if (veml7700_auto_tune(raw_als))
         veml7700_apply_sensitivity();
-    VEML7700.enable(false);
+      VEML7700.enable(false);
       veml7700_sleep_pending = false;
     }
   }
