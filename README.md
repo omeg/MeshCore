@@ -1,3 +1,77 @@
+## MeshCore - on-device telemetry log
+
+### Changes from upstream
+
+This fork adds an on-device telemetry log plus a host-side toolchain to pull
+it out and ingest it into a time-series database, and ships a handful of
+quality-of-life changes around sensors and the build system.
+
+<table>
+  <tr>
+    <td><img src="https://omeg.pl/dump/meshcore/mc-telemetry-env.png" alt="Environmental sensors" width="640"></td>
+    <td><img src="https://omeg.pl/dump/meshcore/mc-telemetry-charge.png" alt="Battery charge" width="640"></td>
+  </tr>
+  <tr>
+    <td><img src="https://omeg.pl/dump/meshcore/mc-telemetry-week.png" alt="One-week overview" width="640"></td>
+    <td><img src="https://omeg.pl/dump/meshcore/mc-telemetry-noise.png" alt="Radio noise floor" width="640"></td>
+  </tr>
+</table>
+
+**Telemetry logging (new):**
+- New `TelemetryLog` (`src/helpers/sensors/TelemetryLog.{h,cpp}`) periodically
+  samples configurable telemetry sources (including noise floor) and appends
+  them to a compact binary log on local storage. Pluggable `TelemetryStorage`
+  backends for QSPI flash and I2C EEPROM (AT24C256C class devices).
+- CLI: `tlog start/stop/status/flags/erase`, per-type flag selector,
+  capacity-aware "fills in ~Nd Nh" ETA.
+- Mesh: new admin-only request type `REQ_TYPE_GET_TELEMETRY_LOG (0x08)` over
+  the standard request envelope, with byte-offset chunked reads; responses
+  are always returned direct/zero-hop.
+- Host tools in [`telemetry/`](./telemetry): `telem_fetch.py` (BLE fetcher,
+  per-session `.telemetry` files, resume-in-place state), `telem_import.py`
+  (InfluxDB v2 importer), `telemetry.py` (pure parsing lib).
+- Docs: new [`docs/telemetry.md`](./docs/telemetry.md), plus updates to
+  `cli_commands.md`, `companion_protocol.md`, `payloads.md`.
+
+**Sensors:**
+- VEML7700 ambient light sensor support with auto-tuning gain/integration ladder.
+- RAK12005 rain sensor (LPP digital input).
+- `SensorManager`: human-readable channel names exposed to logging and CLI.
+- Repeater: allow environment telemetry for guests.
+
+**Build / dev workflow:**
+- `gnu++17` standard.
+- Firmware version centralized; current date used as build date.
+- Post-build step to copy output images.
+- Local platformio overrides via `platformio.local.ini` (credentials,
+  per-device defines).
+- Adverts disabled on device boot to avoid noise during development.
+
+**AI disclaimer:**
+Claude was used to aid in development. Logging architecture and binary format
+was primarily designed by me (omeg). AI was used to iterate on the design, its
+output heavily scrutinized and modified when necessary. Primarily AI-generated
+code is around:
+- client python scripts (least amount of human oversight, I still read through them
+  and verified they at least seem correct)
+- telemetry log storage alignment requirements (QSPI flash)
+- CLI handling
+
+Everything was extensively tested for several weeks on two DIY nRF52840 devices:
+- RAK19007 + RAK4631 solar repeater with:
+  - INA226 current/voltage sensor
+  - BME280 temperature/pressure/humidity sensor
+  - VEML7700 ambient light sensor (not the RAK one)
+  - RAK12005 rain sensor
+  - AT24C256C 32k EEPROM
+- Seeed Xiao nRF52 + WIO SX1262 solar repeater with:
+  - BMP280 + AHT20 combo sensor (temperature+pressure, temperature+humidity)
+
+**TODO:**
+- test/enable ESP32/STM32 boards
+- FILESYSTEM access deduplication
+- InfluxDB/Grafana integration FAQ
+
 ## About MeshCore
 
 MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.

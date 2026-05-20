@@ -102,6 +102,10 @@ For the common chat/server helpers in `BaseChatMesh`, the current request type v
 | `0x01` | get stats            | get stats of repeater or room server  |
 | `0x02` | keepalive            | keep-alive request used for maintained connections |
 
+Application firmware (e.g. the example repeater) layers additional request
+types on top of the request payload format. These are not part of
+`BaseChatMesh`; see the per-firmware notes below.
+
 ### Get stats
 
 Gets information about the node, possibly including the following:
@@ -125,13 +129,30 @@ Gets information about the node, possibly including the following:
 * Number posted (?)
 * Number of post pushes (?)
 
-### Get telemetry data
+### Get telemetry data (repeater firmware)
 
-Not defined in `BaseChatMesh`. Sensor- and application-specific request payloads may be implemented by higher-level firmware.
+Not defined in `BaseChatMesh`. The example repeater firmware uses request
+type `0x03` to ask the responder for a snapshot of its current sensor
+readings as a CayenneLPP buffer. Request body:
 
-### Get Telemetry
+| Field        | Size (bytes)    | Description                                                      |
+|--------------|-----------------|------------------------------------------------------------------|
+| req type     | 1               | `0x03`                                                           |
+| perm mask    | 1               | Inverse permission mask applied to the responder's sensor query  |
+| reserved     | 2               | Reserved for future use                                          |
 
-Not defined in `BaseChatMesh`.
+See [Telemetry -> On-Demand Telemetry](./telemetry.md#on-demand-telemetry) for
+the reply layout and the permission semantics.
+
+### Get telemetry log (repeater firmware)
+
+Not defined in `BaseChatMesh`. The example repeater firmware uses request
+type `0x08` to fetch a chunk of the responder's persistent telemetry log
+(admin-only). Request body is 12 bytes (req type / version / chunk_len /
+reserved / offset / nonce); the response carries a 19-byte status header
+followed by raw log bytes. See
+[Telemetry -> Mesh request/response](./telemetry.md#mesh-requestresponse) for
+the full field layout, status codes, and routing rules.
 
 ### Get Min/Max/Ave  (Sensor nodes)
 

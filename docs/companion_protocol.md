@@ -428,6 +428,58 @@ Byte 0: 0x14
 
 ---
 
+### 8. Send Binary Request
+
+**Purpose**: Generic envelope that asks the connected node to relay an
+application-defined binary request body to a remote contact over the mesh and
+return the remote node's response.
+
+This is the transport used for app-level operations that don't fit the fixed
+companion commands above, such as `REQ_TYPE_GET_TELEMETRY_LOG` (see
+[Telemetry](./telemetry.md)). The companion node wraps the body in
+`PAYLOAD_TYPE_REQ` and forwards it to the destination; when the remote
+response arrives, the companion forwards the contents back to the app as
+`PUSH_CODE_BINARY_RESPONSE` (0x8C).
+
+**Command Format**:
+```
+Byte 0: 0x32
+Bytes 1-32: Destination Public Key (32 bytes)
+Bytes 33+: Request body (application-defined; first byte is typically a
+           REQ_TYPE_* selector)
+```
+
+**Immediate Response** (sent to the app, *not* the mesh response):
+```
+Byte 0: 0x05 (RESP_CODE_SENT) — or PACKET_ERROR with ERR_CODE_TABLE_FULL on
+              local enqueue failure / ERR_CODE_NOT_FOUND if the contact is
+              unknown
+Byte 1: Route flag (0 = direct, 1 = flood)
+Bytes 2-5: Tag / expected ACK (32-bit LE) — match against the tag in the
+            asynchronous `PUSH_CODE_BINARY_RESPONSE`
+Bytes 6-9: Suggested timeout in milliseconds (32-bit LE)
+```
+
+**Asynchronous Response** (`PUSH_CODE_BINARY_RESPONSE`, 0x8C):
+```
+Byte 0: 0x8C
+Byte 1: Reserved (0)
+Bytes 2-5: Tag (32-bit LE) — matches the tag returned in the immediate
+            response above
+Bytes 6+: Response body returned by the remote node (application-defined;
+          for telemetry log responses, see [Telemetry](./telemetry.md))
+```
+
+**Notes**:
+- The companion node only invokes one outstanding `SEND_BINARY_REQ` per
+  destination at a time. Issuing a new one clears any previously pending
+  match for that contact, so the older response is dropped.
+- If the remote node never replies within `est_timeout`, no
+  `PUSH_CODE_BINARY_RESPONSE` is delivered and the app should fall back to
+  resending the request.
+
+---
+
 ## Channel Management
 
 ### Channel Types
@@ -640,6 +692,8 @@ Byte values are authoritative; names are aliases. When reading firmware source, 
 | 0x82  | PACKET_ACK                 | Acknowledgment                |
 | 0x83  | PACKET_MESSAGES_WAITING    | Messages waiting notification |
 | 0x88  | PACKET_LOG_DATA            | RF log data (can be ignored)  |
+| 0x8B  | PUSH_CODE_TELEMETRY_RESPONSE | Response to a telemetry request (`REQ_TYPE_GET_TELEMETRY_DATA`) |
+| 0x8C  | PUSH_CODE_BINARY_RESPONSE  | Response to a binary request relayed via `CMD_SEND_BINARY_REQ` (0x32). See [Telemetry](./telemetry.md) |
 
 ### Parsing Responses
 

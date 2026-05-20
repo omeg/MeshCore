@@ -5,6 +5,9 @@
 #include <helpers/SensorManager.h>
 #include <helpers/ClientACL.h>
 #include <helpers/RegionMap.h>
+#if ENABLE_TELEMETRY_LOG
+#include <helpers/sensors/TelemetryLog.h>
+#endif
 
 #if defined(WITH_RS232_BRIDGE) || defined(WITH_ESPNOW_BRIDGE)
 #define WITH_BRIDGE
@@ -76,6 +79,16 @@ public:
   virtual void setLoggingOn(bool enable) = 0;
   virtual void eraseLogFile() = 0;
   virtual void dumpLogFile() = 0;
+#if ENABLE_TELEMETRY_LOG
+  virtual bool setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride) = 0;
+  virtual bool eraseTelemetryData() = 0;
+  virtual void formatTelemetryLogStatusReply(char* reply) {
+    strcpy(reply, "not supported");
+  }
+  virtual void formatTelemetryLogFlagsReply(char* reply) {
+    strcpy(reply, "not supported");
+  }
+#endif
   virtual void setTxPower(int8_t power_dbm) = 0;
   virtual void formatNeighborsReply(char *reply) = 0;
   virtual void removeNeighbor(const uint8_t* pubkey, int key_len) {

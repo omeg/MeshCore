@@ -210,12 +210,21 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
 
 void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
     if (memcmp(command, "poweroff", 8) == 0 || memcmp(command, "shutdown", 8) == 0) {
+#if ENABLE_TELEMETRY_LOG
+      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+#endif
       _board->powerOff();  // doesn't return
     } else if (memcmp(command, "reboot", 6) == 0) {
+#if ENABLE_TELEMETRY_LOG
+      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+#endif
       _board->reboot();  // doesn't return
     } else if (memcmp(command, "clkreboot", 9) == 0) {
       // Reset clock
       getRTCClock()->setCurrentTime(1715770351);  // 15 May 2024, 8:50pm
+#if ENABLE_TELEMETRY_LOG
+      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+#endif
       _board->reboot();  // doesn't return
      } else if (memcmp(command, "advert.zerohop", 14) == 0 && (command[14] == 0 || command[14] == ' ')) {
       // send zerohop advert
@@ -236,6 +245,9 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "ERR: clock cannot go backwards");
       }
     } else if (memcmp(command, "start ota", 9) == 0) {
+#if ENABLE_TELEMETRY_LOG
+      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+#endif
       if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
         strcpy(reply, "Error");
       }
@@ -453,6 +465,51 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
     } else if (sender_timestamp == 0 && memcmp(command, "log", 3) == 0) {
       _callbacks->dumpLogFile();
       strcpy(reply, "   EOF");
+#if ENABLE_TELEMETRY_LOG
+    } else if (strcmp(command, "tlog start") == 0) {
+      strcpy(reply, "   usage: tlog start <interval_s> [flags] [stride]");
+    } else if (memcmp(command, "tlog start ", 11) == 0) {
+      strcpy(tmp, &command[11]);
+      const char* parts[3];
+      int num = mesh::Utils::parseTextParts(tmp, parts, 3, ' ');
+      int interval = num > 0 ? atoi(parts[0]) : 0;
+      uint16_t flags = TELEMETRY_TYPE_ALL;
+      bool flags_ok = true;
+      if (num > 1) {
+        char flag_buf[64];
+        strncpy(flag_buf, parts[1], sizeof(flag_buf));
+        flag_buf[sizeof(flag_buf) - 1] = 0;
+        flags_ok = TelemetryLog::parseFlags(flag_buf, &flags);
+      }
+      int stride = num > 2 ? atoi(parts[2]) : 0;  // 0 -> default
+      if (interval < 5) {
+        strcpy(reply, "   invalid interval (min 5s)");
+      } else if (!flags_ok) {
+        strcpy(reply, "   invalid flags (use 'all', names, or 0x..)");
+      } else if (stride < 0 || stride > UINT16_MAX) {
+        strcpy(reply, "   invalid timestamp stride (1..65535)");
+      } else if (_callbacks->setTelemetryLogging(true, flags, (uint32_t)interval, (uint16_t)stride)) {
+        strcpy(reply, "   telemetry logging on");
+      } else {
+        strcpy(reply, "   error");
+      }
+    } else if (memcmp(command, "tlog stop", 9) == 0) {
+      if (_callbacks->setTelemetryLogging(false, 0, 0, 0)) {
+        strcpy(reply, "   telemetry logging off");
+      } else {
+        strcpy(reply, "   error");
+      }
+    } else if (memcmp(command, "tlog status", 11) == 0) {
+      _callbacks->formatTelemetryLogStatusReply(reply);
+    } else if (memcmp(command, "tlog flags", 10) == 0) {
+      _callbacks->formatTelemetryLogFlagsReply(reply);
+    } else if (memcmp(command, "tlog erase", 10) == 0) {
+      if (_callbacks->eraseTelemetryData()) {
+        strcpy(reply, "   telemetry log erased");
+      } else {
+        strcpy(reply, "   error (logging active?)");
+      }
+#endif
     } else if (sender_timestamp == 0 && memcmp(command, "stats-packets", 13) == 0 && (command[13] == 0 || command[13] == ' ')) {
       _callbacks->formatPacketStatsReply(reply);
     } else if (sender_timestamp == 0 && memcmp(command, "stats-radio", 11) == 0 && (command[11] == 0 || command[11] == ' ')) {

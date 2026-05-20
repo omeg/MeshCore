@@ -49,8 +49,27 @@
 #define REQ_TYPE_GET_ACCESS_LIST    0x05
 #define REQ_TYPE_GET_NEIGHBOURS     0x06
 #define REQ_TYPE_GET_OWNER_INFO     0x07     // FIRMWARE_VER_LEVEL >= 2
+#if ENABLE_TELEMETRY_LOG
+#define REQ_TYPE_GET_TELEMETRY_LOG  0x08
+#endif
 
 #define RESP_SERVER_LOGIN_OK        0 // response to ANON_REQ
+
+#if ENABLE_TELEMETRY_LOG
+#define RESP_TELEM_LOG_OK           0x00
+#define RESP_TELEM_LOG_NO_FILE      0x01
+#define RESP_TELEM_LOG_BAD_REQ      0x02
+#define RESP_TELEM_LOG_READ_FAIL    0x03
+#define RESP_TELEM_LOG_UNAUTH       0x04
+
+#define TELEM_LOG_REQ_VERSION       0x01
+#define TELEM_LOG_RESP_VERSION      0x01
+
+// MAX_FRAME_SIZE is 172, PUSH_CODE_BINARY_RESPONSE header is 6
+// (2 in reality, 4 overlaps with our header which is 19).
+// 172 - 2 - 19 == 151, leaving some room for future updates.
+#define TELEM_LOG_MAX_CHUNK_LEN     144
+#endif
 
 #define ANON_REQ_TYPE_REGIONS      0x01
 #define ANON_REQ_TYPE_OWNER        0x02
@@ -210,6 +229,82 @@ uint8_t MyMesh::handleAnonClockReq(const mesh::Identity& sender, uint32_t sender
   }
   return 0;
 }
+
+#if ENABLE_TELEMETRY_LOG
+// request:  [REQ_TYPE_GET_TELEMETRY_LOG(1)][version(1)][chunk_len(1)][reserved(1)][offset(4)][nonce(4)]
+// response: [sender_timestamp(4)][status(1)][version(1)][chunk_len(1)][total_size(4)][offset(4)][remaining(4)][chunk_data(chunk_len)]
+int MyMesh::handleTelemetryLogRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len) {
+  uint8_t* ptr = reply_data;
+  auto append = [&ptr](auto const& data) {
+      memcpy(ptr, &data, sizeof(data));
+      ptr += sizeof(data);
+  };
+
+  constexpr uint8_t hdr_size = 19;
+  uint8_t req_version = (payload_len >= 2) ? payload[1] : 0xFF;
+
+  auto writeHeader = [&](uint32_t sender_timestamp, uint8_t status, uint8_t chunk_len, uint32_t total_size,
+                         uint32_t offset, uint32_t remaining) -> int {
+    append(sender_timestamp);
+    if (_telem_log != NULL)
+      status = status | 0x80; // highest bit = logging active
+    append(status);
+    append((uint8_t)TELEM_LOG_RESP_VERSION);
+    append(chunk_len);
+    append(total_size);
+    append(offset);
+    append(remaining);
+    return hdr_size + chunk_len;
+  };
+
+  if (!sender->isAdmin())
+    return writeHeader(sender_timestamp, RESP_TELEM_LOG_UNAUTH, 0, 0, 0, 0);
+
+  if (payload_len < 12 || req_version != TELEM_LOG_REQ_VERSION)
+    return writeHeader(sender_timestamp, RESP_TELEM_LOG_BAD_REQ, 0, 0, 0, 0);
+
+  uint8_t chunk_len = payload[2];
+  if (chunk_len == 0)
+    chunk_len = TELEM_LOG_MAX_CHUNK_LEN;
+  chunk_len = min<uint8_t>(chunk_len, TELEM_LOG_MAX_CHUNK_LEN);
+  chunk_len = min<uint8_t>(chunk_len, MAX_PACKET_PAYLOAD - hdr_size);
+
+  uint32_t requested_offset;
+  memcpy(&requested_offset, &payload[4], sizeof(requested_offset));
+
+  uint32_t total_size = 0;
+  uint32_t offset = 0;
+  uint32_t bytes_read = 0;
+
+  if (_telem_log) {
+    total_size = _telem_log->getTotalSize();
+    if (total_size == 0)
+      return writeHeader(sender_timestamp, RESP_TELEM_LOG_NO_FILE, 0, 0, 0, 0);
+
+    offset = min(requested_offset, total_size);
+    if (offset < total_size) {
+      uint32_t to_read = min<uint32_t>(chunk_len, total_size - offset);
+      if (!_telem_log->readRange(offset, &reply_data[hdr_size], to_read, &bytes_read))
+        return writeHeader(sender_timestamp, RESP_TELEM_LOG_READ_FAIL, 0, total_size, offset, total_size - offset);
+    }
+  } else {
+    if (!_telem_storage || !TelemetryLog::getSizeOffline(_telem_storage, &total_size) || total_size == 0)
+      return writeHeader(sender_timestamp, RESP_TELEM_LOG_NO_FILE, 0, 0, 0, 0);
+
+    offset = min(requested_offset, total_size);
+    if (offset < total_size) {
+      uint32_t to_read = min<uint32_t>(chunk_len, total_size - offset);
+      if (!TelemetryLog::readRangeOffline(_telem_storage, offset, &reply_data[hdr_size], to_read, &bytes_read))
+        return writeHeader(sender_timestamp, RESP_TELEM_LOG_READ_FAIL, 0, total_size, offset, total_size - offset);
+    }
+  }
+
+  uint32_t next_offset = offset + bytes_read;
+  uint32_t remaining = total_size - next_offset;
+  // bytes_read is always < 256
+  return writeHeader(sender_timestamp, RESP_TELEM_LOG_OK, (uint8_t)bytes_read, total_size, offset, remaining);
+}
+#endif
 
 int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t *payload, size_t payload_len) {
   // uint32_t now = getRTCClock()->getCurrentTimeUnique();
@@ -375,6 +470,10 @@ int MyMesh::handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t
   } else if (payload[0] == REQ_TYPE_GET_OWNER_INFO) {
     sprintf((char *) &reply_data[4], "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
     return 4 + strlen((char *) &reply_data[4]);
+#if ENABLE_TELEMETRY_LOG
+  } else if (payload[0] == REQ_TYPE_GET_TELEMETRY_LOG) {
+    return handleTelemetryLogRequest(sender, sender_timestamp, payload, payload_len);
+#endif
   }
   return 0; // unknown command
 }
@@ -662,7 +761,17 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       client->last_timestamp = timestamp;
       client->last_activity = getRTCClock()->getCurrentTime();
 
-      if (packet->isRouteFlood()) {
+      // Telemetry log responses always get sent via direct/zero hop.
+      if ((len >= 5 && data[4] == REQ_TYPE_GET_TELEMETRY_LOG)) {
+        mesh::Packet *reply = createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret, reply_data, reply_len);
+        if (reply) {
+          if (client->out_path_len != OUT_PATH_UNKNOWN) {
+            sendDirect(reply, client->out_path, client->out_path_len, SERVER_RESPONSE_DELAY);
+          } else {
+            sendZeroHop(reply, SERVER_RESPONSE_DELAY);
+          }
+        }
+      } else if (packet->isRouteFlood()) {
         // let this sender know path TO here, so they can use sendDirect(), and ALSO encode the response
         mesh::Packet *path = createPathReturn(client->id, secret, packet->path, packet->path_len,
                                               PAYLOAD_TYPE_RESPONSE, reply_data, reply_len);
@@ -862,6 +971,11 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   set_radio_at = revert_radio_at = 0;
   _logging = false;
   region_load_active = false;
+#if ENABLE_TELEMETRY_LOG
+  _telem_storage = NULL;
+  _telem_log = NULL;
+  _telem_log_last_ms = 0;
+#endif
 
 #if MAX_NEIGHBOURS
   memset(neighbours, 0, sizeof(neighbours));
@@ -917,7 +1031,12 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
   memset(default_scope.key, 0, sizeof(default_scope.key));
 }
 
+#if ENABLE_TELEMETRY_LOG
+void MyMesh::begin(FILESYSTEM *fs, TelemetryStorage *telem_storage) {
+  _telem_storage = telem_storage;
+#else
 void MyMesh::begin(FILESYSTEM *fs) {
+#endif
   mesh::Mesh::begin();
   _fs = fs;
   // load persisted prefs
@@ -1047,6 +1166,179 @@ void MyMesh::dumpLogFile() {
     f.close();
   }
 }
+
+#if ENABLE_TELEMETRY_LOG
+bool MyMesh::setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride) {
+  if (enable) {
+    if (_telem_log || !_telem_storage)
+      return false;
+
+    _telem_log = new TelemetryLog(_telem_storage, flags, interval_s, timestamp_stride);
+
+    // build a LPP sample the same way it's used in updates
+    telemetry.reset();
+    telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+
+    float t = board.getMCUTemperature();
+    if (!isnan(t))
+      telemetry.addTemperature(TELEM_CHANNEL_SELF, t);
+
+    sensors.querySensors(TELEM_PERM_BASE | TELEM_PERM_ENVIRONMENT, telemetry);
+
+    if (!_telem_log->start(telemetry, &sensors)) {
+      delete _telem_log;
+      _telem_log = NULL;
+      return false;
+    }
+
+    _telem_log_last_ms = 0; // log first sample immediately
+    MESH_DEBUG_PRINTLN("Telemetry log started");
+    return true;
+  }
+
+  // disable
+  if (!_telem_log)
+    return false;
+
+  bool ok = _telem_log->stop();
+  delete _telem_log;
+  _telem_log = NULL;
+  return ok;
+}
+
+bool MyMesh::eraseTelemetryData() {
+  // refuse while logging is active
+  if (_telem_log)
+    return false;
+
+  if (!_telem_storage)
+    return true;
+
+  return _telem_storage->initialize();
+}
+
+static constexpr size_t CLI_REPLY_MAX_SIZE = 160;
+
+static char* appendReply(char* reply, char* buffer, const char* line) {
+  size_t used = (size_t)(buffer - reply);
+  if (used >= CLI_REPLY_MAX_SIZE - 1)
+    return buffer;
+
+  size_t remaining = CLI_REPLY_MAX_SIZE - used;
+  size_t len = strlen(line);
+  if (len + 1 > remaining) {
+    *buffer = 0;
+    return buffer;
+  }
+
+  memcpy(buffer, line, len + 1);
+  return buffer + len;
+}
+
+void MyMesh::formatTelemetryLogStatusReply(char *reply) {
+  uint32_t size = 0;
+  uint32_t count = 0;
+  bool has_log = false;
+
+  if (_telem_log) {
+    size = _telem_log->getTotalSize();
+    count = _telem_log->getSampleCount();
+    has_log = true;
+  } else if (_telem_storage) {
+    has_log = TelemetryLog::getSizeOffline(_telem_storage, &size);
+  }
+
+  if (!has_log) {
+    strcpy(reply, "   no telemetry log");
+    return;
+  }
+
+  char line[80];
+  char* p = reply;
+  if (_telem_log) {
+    snprintf(line, sizeof(line), "   logging on, %us interval, %u samples, %u bytes",
+             _telem_log->getInterval(), count, size);
+  } else {
+    snprintf(line, sizeof(line), "   logging off, %u bytes", size);
+  }
+  p = appendReply(reply, p, line);
+
+  if (_telem_log && _telem_storage) {
+    uint32_t capacity = _telem_storage->getCapacity();
+    uint32_t interval = _telem_log->getInterval();
+    if (capacity > 0 && count > 0 && interval > 0 && size > 0) {
+      if (size >= capacity) {
+        p = appendReply(reply, p, "\n   storage full");
+      } else {
+        float remaining_frac = (float)(capacity - size) / (float)size;
+        // no overflow for any sane duration
+        uint32_t eta_sec = (uint32_t)(remaining_frac * (float)count * (float)interval);
+        uint32_t d = eta_sec / 86400;
+        uint32_t h = (eta_sec % 86400) / 3600;
+        uint32_t m = (eta_sec % 3600) / 60;
+
+        if (d > 0)
+          snprintf(line, sizeof(line), "\n   fills in ~%ud %uh", d, h);
+        else if (h > 0)
+          snprintf(line, sizeof(line), "\n   fills in ~%uh %um", h, m);
+        else if (m > 0)
+          snprintf(line, sizeof(line), "\n   fills in ~%um", m);
+        else
+          snprintf(line, sizeof(line), "\n   fills in <1m");
+
+        p = appendReply(reply, p, line);
+      }
+    }
+  }
+}
+
+void MyMesh::formatTelemetryLogFlagsReply(char *reply) {
+  uint16_t mask = 0;
+  bool has_mask = false;
+  if (_telem_log) {
+    mask = _telem_log->getMask();
+    has_mask = true;
+  } else if (_telem_storage) {
+    has_mask = TelemetryLog::getMaskOffline(_telem_storage, &mask);
+  }
+
+  if (!has_mask) {
+    strcpy(reply, "   no telemetry log");
+    return;
+  }
+
+  strcpy(reply, "   flags: ");
+  size_t prefix_len = strlen(reply);
+  TelemetryLog::formatFlags(mask, reply + prefix_len, CLI_REPLY_MAX_SIZE - prefix_len);
+}
+
+void MyMesh::logTelemetry() {
+  if (!_telem_log)
+    return;
+
+  uint32_t sample_timestamp = getRTCClock()->getCurrentTime();
+
+  // LPP sample here must have the same structure as in setTelemetryLogging()
+  telemetry.reset();
+  telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
+  float t = board.getMCUTemperature();
+  if (!isnan(t))
+    telemetry.addTemperature(TELEM_CHANNEL_SELF, t);
+  sensors.querySensors(TELEM_PERM_BASE | TELEM_PERM_ENVIRONMENT, telemetry);
+
+  bool ok;
+  if (_telem_log->getMask() & TELEMETRY_TYPE_NOISE) {
+    ok = _telem_log->update(sample_timestamp, telemetry, _radio->getNoiseFloor());
+  } else {
+    ok = _telem_log->update(sample_timestamp, telemetry);
+  }
+
+  if (!ok) {
+    MESH_DEBUG_PRINTLN("Telemetry log update failed, stopping");
+    setTelemetryLogging(false, 0, 0, 0);
+  }
+}
+#endif
 
 void MyMesh::setTxPower(int8_t power_dbm) {
   radio_driver.setTxPower(power_dbm);
@@ -1298,6 +1590,13 @@ void MyMesh::loop() {
   uint32_t now = millis();
   uptime_millis += now - last_millis;
   last_millis = now;
+
+#if ENABLE_TELEMETRY_LOG
+  if (_telem_log && (now - _telem_log_last_ms) >= _telem_log->getInterval() * 1000UL) {
+    _telem_log_last_ms = now;
+    logTelemetry();
+  }
+#endif
 }
 
 // To check if there is pending work

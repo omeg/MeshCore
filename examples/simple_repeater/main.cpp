@@ -3,6 +3,30 @@
 
 #include "MyMesh.h"
 
+#if ENABLE_TELEMETRY_LOG
+// External flash is preferred for storage, EEPROM is fallback if available.
+  #if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
+    #include <CustomLFS_QSPIFlash.h>
+  #endif
+  #if ENABLE_I2C_EEPROM
+    #include <I2C_eeprom.h>
+    #include <Wire.h>
+    #if ENV_PIN_SDA && ENV_PIN_SCL
+      #define TELEM_EEPROM_WIRE (&Wire1)
+    #else
+      #define TELEM_EEPROM_WIRE (&Wire)
+    #endif
+    #ifndef TELEM_EEPROM_ADDR
+      #define TELEM_EEPROM_ADDR 0x50
+    #endif
+    #ifndef TELEM_EEPROM_SIZE
+      // 32k is the most common one
+      #define TELEM_EEPROM_SIZE I2C_DEVICESIZE_24LC256
+    #endif
+  #endif
+  #include <helpers/sensors/TelemetryLog.h>
+#endif
+
 #ifdef DISPLAY_CLASS
   #include "UITask.h"
   static UITask ui_task(display);
@@ -60,10 +84,24 @@ void setup() {
   fast_rng.begin(radio_driver.getRngSeed());
 
   FILESYSTEM* fs;
+#if ENABLE_TELEMETRY_LOG
+  FILESYSTEM* fs_extra = NULL;
+  TelemetryStorage* telem_storage = NULL;
+#endif
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   InternalFS.begin();
   fs = &InternalFS;
   IdentityStore store(InternalFS, "");
+  // TODO: non-nrf boards
+  #if ENABLE_TELEMETRY_LOG && defined(NRF52_PLATFORM) && defined(QSPIFLASH)
+    if (QSPIFlash.begin()) {
+      fs_extra = &QSPIFlash;
+      MESH_DEBUG_PRINTLN("QSPI flash initialized: %s, %u KiB",
+                         QSPIFlash.getChipName(), QSPIFlash.getFlashSize() / 1024);
+    } else {
+      MESH_DEBUG_PRINTLN("QSPI flash init failed");
+    }
+  #endif
 #elif defined(ESP32)
   SPIFFS.begin(true);
   fs = &SPIFFS;
@@ -93,7 +131,38 @@ void setup() {
 
   sensors.begin();
 
+#if ENABLE_TELEMETRY_LOG
+  // storage priority: flash > eeprom > nothing (log disabled)
+  if (fs_extra) {
+    uint32_t flash_capacity = 0;
+    #if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
+      flash_capacity = QSPIFlash.getFlashSize();
+    #endif
+    telem_storage = new QSPIFlashTelemetryStorage(fs_extra, TELEMETRY_LOG_FILE, flash_capacity);
+    MESH_DEBUG_PRINTLN("Telemetry log storage: QSPI flash (%u bytes capacity)", flash_capacity);
+  }
+  #if ENABLE_I2C_EEPROM
+  if (!telem_storage) {
+    // I2C is already initialized by sensor manager, check for EEPROM
+    I2C_eeprom* eeprom = new I2C_eeprom(TELEM_EEPROM_ADDR, TELEM_EEPROM_SIZE, TELEM_EEPROM_WIRE);
+    if (eeprom->begin() && eeprom->isConnected()) {
+      telem_storage = new EEPROMTelemetryStorage(eeprom, TELEM_EEPROM_SIZE);
+      MESH_DEBUG_PRINTLN("Telemetry log storage: I2C EEPROM at 0x%02x (%u bytes)",
+                         TELEM_EEPROM_ADDR, TELEM_EEPROM_SIZE);
+    } else {
+      MESH_DEBUG_PRINTLN("No I2C EEPROM detected at 0x%02x", TELEM_EEPROM_ADDR);
+      delete eeprom;
+    }
+  }
+  #endif
+  if (!telem_storage) {
+    MESH_DEBUG_PRINTLN("Telemetry log disabled: no suitable storage");
+  }
+  the_mesh.begin(fs, telem_storage);
+#else
   the_mesh.begin(fs);
+#endif
+  MESH_DEBUG_PRINTLN("Node name: %s", the_mesh.getNodeName());
 
 #ifdef DISPLAY_CLASS
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION);

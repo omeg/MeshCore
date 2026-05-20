@@ -8,6 +8,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 - [Neighbors](#neighbors-repeater-only)
 - [Statistics](#statistics)
 - [Logging](#logging)
+- [Telemetry Logging](#telemetry-logging)
 - [Information](#info)
 - [Configuration](#configuration)
   - [Radio](#radio)
@@ -165,6 +166,84 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 **Usage:** `log`
 
 **Serial Only:** Yes
+
+---
+
+## Telemetry Logging
+
+A separate, structured on-device log that periodically samples the same telemetry
+the node would return for `REQ_TYPE_GET_TELEMETRY_DATA` and stores it as a compact
+binary record. The log can be fetched over the mesh by an admin client and decoded
+back into per-sample readings. See [Telemetry](./telemetry.md) for the format and
+end-to-end flow.
+
+Available only when the firmware was built with `ENABLE_TELEMETRY_LOG` (and a
+storage backend such as QSPI flash or I2C EEPROM is wired in).
+
+### Start telemetry logging
+**Usage:**
+- `tlog start <interval_s> [flags] [stride]`
+
+**Parameters:**
+- `interval_s`: Seconds between samples (minimum `5`).
+- `flags` (optional): Which channels of telemetry to record. Accepts:
+  - `all` (default if omitted) — every supported type.
+  - A comma-separated list of type names: `volt`, `noise`, `temp`, `press`,
+    `humi`, `curr`, `lumi`, `rain`.
+  - A raw hex mask, e.g. `0x4f`. Unknown bits are stripped.
+- `stride` (optional): Number of samples between epoch-timestamp anchors
+  (1..65535, default `60`). Smaller values shorten resume gaps after a reboot
+  but use more storage; larger values pack more samples between timestamps.
+
+**Note:** `tlog start` (no arguments) prints the usage hint.
+
+**Note:** Starting a log discovers the current channel/sensor layout from the
+node, writes a header to storage, and begins appending samples on the chosen
+interval. Changing flags or stride requires `tlog stop` + `tlog erase` first.
+
+---
+
+### Stop telemetry logging
+**Usage:**
+- `tlog stop`
+
+**Note:** Flushes the in-RAM batch buffer to storage. The on-storage log is
+preserved and can still be fetched until it is explicitly erased.
+
+---
+
+### Show telemetry log status
+**Usage:**
+- `tlog status`
+
+**Output:**
+- When logging is active:
+  - `logging on, <interval>s interval, <samples> samples, <bytes> bytes`
+  - If the storage backend reports a fixed capacity, a second line is appended
+    with an ETA, e.g. `fills in ~3d 4h` (or `storage full`).
+- When a log is present on storage but not actively being written:
+  - `logging off, <bytes> bytes`
+- When there is no usable log: `no telemetry log`.
+
+---
+
+### Show telemetry log flags
+**Usage:**
+- `tlog flags`
+
+**Output:** Comma-separated list of the type names currently captured (e.g.
+`flags: volt,temp,humi`) or `flags: none`. Reads the mask from the live log or
+from the on-storage header when logging is stopped.
+
+---
+
+### Erase telemetry log
+**Usage:**
+- `tlog erase`
+
+**Note:** Telemetry logging must be stopped first. Reply is
+`telemetry log erased` on success or `error (logging active?)` if logging is
+still active or the storage backend refused the reset.
 
 ---
 
