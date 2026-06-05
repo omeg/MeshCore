@@ -347,6 +347,19 @@ static void query_lps22hb(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 }
 #endif
 
+// Opt-in low-power mode for INA-family current/voltage sensors.
+// If enabled, each sensor is kept in shutdown and a single-shot conversion
+// is triggered per query. Trades a few ms of query latency for 0.3 to 2 mA of
+// continuous quiescent draw depending on the chip.
+#ifndef ENV_INA_LOW_POWER
+#define ENV_INA_LOW_POWER 0
+#endif
+
+// Conversion-ready poll timeout (ms).
+#ifndef ENV_INA_TRIGGER_TIMEOUT_MS
+#define ENV_INA_TRIGGER_TIMEOUT_MS 100
+#endif
+
 #if ENV_INCLUDE_INA3221
 static uint8_t init_ina3221(TwoWire* wire, uint8_t addr) {
   if (!INA3221.begin(addr, wire)) return 0;
@@ -358,9 +371,24 @@ static uint8_t init_ina3221(TwoWire* wire, uint8_t addr) {
   for (int i = 0; i < TELEM_INA3221_NUM_CHANNELS; i++) {
     if (INA3221.isChannelEnabled(i)) enabled++;
   }
+#if ENV_INA_LOW_POWER
+  INA3221.setMode(INA3221_MODE_POWER_DOWN);
+#endif
   return enabled > 0 ? enabled : 1;
 }
 static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
+#if ENV_INA_LOW_POWER
+  // INA3221 triggered mode runs one conversion for all enabled channels,
+  // then returns to power down.
+  INA3221.setMode(INA3221_MODE_SHUNT_BUS_TRIG);
+  unsigned long deadline = millis() + ENV_INA_TRIGGER_TIMEOUT_MS;
+  while (!(INA3221.getFlags() & INA3221_CONV_READY) && (long)(millis() - deadline) < 0)
+    ;
+
+  if (!(INA3221.getFlags() & INA3221_CONV_READY))
+    return;
+#endif
+
   // sub_ch is the index of the nth enabled hardware channel.
   uint8_t seen = 0;
   for (int i = 0; i < TELEM_INA3221_NUM_CHANNELS; i++) {
@@ -382,23 +410,61 @@ static void query_ina3221(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 #if ENV_INCLUDE_INA219
 static uint8_t init_ina219(TwoWire* wire, uint8_t) {
   // INA219 static instance was constructed with the address; begin() uses it.
-  return INA219.begin(wire) ? 1 : 0;
+  if (!INA219.begin(wire))
+    return 0;
+
+#if ENV_INA_LOW_POWER
+  INA219.powerSave(true);
+#endif
+  return 1;
 }
+
 static void query_ina219(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+#if ENV_INA_LOW_POWER
+  // No good API for this in the Adafruit driver.
+  // The default calibration is 2ms * 4 samples, add some headroom.
+  // Switch to robtillaart for better control.
+  INA219.powerSave(false);
+  delay(20);
+#endif
   lpp.addVoltage(ch, INA219.getBusVoltage_V());
   lpp.addCurrent(ch, INA219.getCurrent_mA() / 1000.0f);
   lpp.addPower(ch, INA219.getPower_mW() / 1000.0f);
+#if ENV_INA_LOW_POWER
+  INA219.powerSave(true);
+#endif
 }
 #endif
 
 #if ENV_INCLUDE_INA260
 static uint8_t init_ina260(TwoWire* wire, uint8_t addr) {
-  return INA260.begin(addr, wire) ? 1 : 0;
+  if (!INA260.begin(addr, wire))
+    return 0;
+
+#if ENV_INA_LOW_POWER
+  INA260.setMode(INA260_MODE_SHUTDOWN);
+#endif
+  return 1;
 }
+
 static void query_ina260(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+#if ENV_INA_LOW_POWER
+  INA260.setMode(INA260_MODE_TRIGGERED);
+  unsigned long deadline = millis() + ENV_INA_TRIGGER_TIMEOUT_MS;
+  while (!INA260.conversionReady() && (long)(millis() - deadline) < 0)
+    ;
+
+  if (!INA260.conversionReady()) {
+    INA260.setMode(INA260_MODE_SHUTDOWN);
+    return;
+  }
+#endif
   lpp.addVoltage(ch, INA260.readBusVoltage() / 1000.0f);
   lpp.addCurrent(ch, INA260.readCurrent() / 1000.0f);
   lpp.addPower(ch, INA260.readPower() / 1000.0f);
+#if ENV_INA_LOW_POWER
+  INA260.setMode(INA260_MODE_SHUTDOWN);
+#endif
 }
 #endif
 
@@ -407,12 +473,27 @@ static uint8_t init_ina226(TwoWire*, uint8_t) {
   // INA226 static instance was constructed with address and wire.
   if (!INA226.begin()) return 0;
   INA226.setMaxCurrentShunt(TELEM_INA226_MAX_AMP, TELEM_INA226_SHUNT_VALUE);
+#if ENV_INA_LOW_POWER
+  INA226.setAverage(INA226_16_SAMPLES); // ~35 ms per trigger
+  INA226.shutDown();
+#endif
   return 1;
 }
+
 static void query_ina226(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+#if ENV_INA_LOW_POWER
+  INA226.setModeShuntBusTrigger();
+  if (!INA226.waitConversionReady(ENV_INA_TRIGGER_TIMEOUT_MS)) {
+    INA226.shutDown();
+    return;
+  }
+#endif
   lpp.addVoltage(ch, INA226.getBusVoltage());
   lpp.addCurrent(ch, INA226.getCurrent_mA() / 1000.0f);
   lpp.addPower(ch, INA226.getPower_mW() / 1000.0f);
+#if ENV_INA_LOW_POWER
+  INA226.shutDown();
+#endif
 }
 #endif
 
