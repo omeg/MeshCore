@@ -323,40 +323,22 @@ def _ingest_file(path: str, node: str, store: InfluxStore) -> int:
         file=sys.stderr,
     )
 
-    # Session transition: stored_filename was our cursor before this import,
-    # and it points at a different file than the one we just ingested. The
-    # old file is now orphan. Delete it only when its size matches the cursor
-    # we left behind: if it's larger, some bytes were never imported and the
-    # file is kept for the user to inspect.
-    if stored_filename and stored_filename != os.path.basename(path):
-        _remove_imported_old_session(path, stored_filename, stored_offset)
+    # A file that isn't the fetcher's current session is an orphaned previous
+    # session and has no further use. The fetcher's log_filename in shared
+    # state is the authoritative "current session" pointer; using it avoids
+    # the trap of deleting a still-live file when import order doesn't match
+    # recency. A partial trailing record that iter_samples can't decode is
+    # not a reason to keep the file: the fetcher won't ever return for it.
+    fetcher_current = state.get("log_filename", "")
+    current_basename = os.path.basename(path)
+    if fetcher_current and fetcher_current != current_basename:
+        try:
+            os.remove(path)
+            print(f"removed obsolete session file {path}", file=sys.stderr)
+        except OSError as exc:
+            print(f"warning: couldn't remove {path}: {exc}", file=sys.stderr)
 
     return written
-
-
-def _remove_imported_old_session(
-    current_path: str, old_filename: str, expected_size: int
-) -> None:
-    old_path = os.path.join(os.path.dirname(current_path), old_filename)
-    if not os.path.exists(old_path):
-        return
-    try:
-        old_size = os.path.getsize(old_path)
-    except OSError as exc:
-        print(f"warning: couldn't stat {old_path}: {exc}", file=sys.stderr)
-        return
-    if old_size != expected_size:
-        print(
-            f"keeping {old_path}: {old_size} bytes on disk, "
-            f"{expected_size} bytes were imported",
-            file=sys.stderr,
-        )
-        return
-    try:
-        os.remove(old_path)
-        print(f"removed old session file {old_path}", file=sys.stderr)
-    except OSError as exc:
-        print(f"warning: couldn't remove {old_path}: {exc}", file=sys.stderr)
 
 
 # ----------------------------------------------------------------------
