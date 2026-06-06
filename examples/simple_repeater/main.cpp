@@ -106,6 +106,9 @@ void setup() {
   SPIFFS.begin(true);
   fs = &SPIFFS;
   IdentityStore store(SPIFFS, "/identity");
+  #if ENABLE_TELEMETRY_LOG
+    fs_extra = &SPIFFS;
+  #endif
 #elif defined(RP2040_PLATFORM)
   LittleFS.begin();
   fs = &LittleFS;
@@ -135,11 +138,16 @@ void setup() {
   // storage priority: flash > eeprom > nothing (log disabled)
   if (fs_extra) {
     uint32_t flash_capacity = 0;
+    const char* storage_name = "filesystem";
     #if defined(NRF52_PLATFORM) && defined(QSPIFLASH)
       flash_capacity = QSPIFlash.getFlashSize();
+      storage_name = "QSPI flash";
+    #elif defined(ESP32)
+      flash_capacity = SPIFFS.totalBytes();
+      storage_name = "SPIFFS";
     #endif
     telem_storage = new QSPIFlashTelemetryStorage(fs_extra, TELEMETRY_LOG_FILE, flash_capacity);
-    MESH_DEBUG_PRINTLN("Telemetry log storage: QSPI flash (%u bytes capacity)", flash_capacity);
+    MESH_DEBUG_PRINTLN("Telemetry log storage: %s (%u bytes capacity)", storage_name, flash_capacity);
   }
   #if ENABLE_I2C_EEPROM
   if (!telem_storage) {
