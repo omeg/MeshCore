@@ -761,11 +761,13 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       client->last_timestamp = timestamp;
       client->last_activity = getRTCClock()->getCurrentTime();
 
-      // Telemetry log responses always get sent via direct/zero hop.
+      // If the request arrived zero-hop, answer zero-hop too
       if ((len >= 5 && data[4] == REQ_TYPE_GET_TELEMETRY_LOG)) {
         mesh::Packet *reply = createDatagram(PAYLOAD_TYPE_RESPONSE, client->id, secret, reply_data, reply_len);
         if (reply) {
-          if (client->out_path_len != OUT_PATH_UNKNOWN) {
+          if (packet->path_len == 0) {
+            sendZeroHop(reply, SERVER_RESPONSE_DELAY);
+          } else if (client->out_path_len != OUT_PATH_UNKNOWN) {
             sendDirect(reply, client->out_path, client->out_path_len, SERVER_RESPONSE_DELAY);
           } else {
             sendZeroHop(reply, SERVER_RESPONSE_DELAY);
