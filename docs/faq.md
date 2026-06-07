@@ -805,7 +805,7 @@ Where `&type` is:
 ### 7.6. Q: How do I connect to the companion via Wi-Fi, e.g. using a Heltec V3?
 **A:**
 Wi-Fi firmware requires you to compile it yourself, as you need to set the Wi-Fi SSID and password.
-Edit WIFI_SSID and WIFI_PWD in `./variants/heltec_v3/platformio.ini` and then flash it to your device.
+Edit `WIFI_SSID` and `WIFI_PASSWORD` in the `[local_config]` block of `platformio.ini` (or override in `platformio.local.ini`) and then flash it to your device.
 
 ### 7.7. Q: I have a Station G2, or a Heltec V4, or an Ikoka Stick, or a radio with an EByte E22-900M30S or an EByte E22-900M33S module, what should their transmit power be set to?
 **A:**
