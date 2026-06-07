@@ -1612,5 +1612,25 @@ bool MyMesh::hasPendingWork() const {
 #if defined(WITH_BRIDGE)
   if (bridge.isRunning()) return true;  // bridge needs WiFi radio, can't sleep
 #endif
+#if ENABLE_TELEMETRY_LOG
+  // Don't go to sleep with a telemetry sample already due.
+  if (_telem_log && secondsUntilNextScheduledWork() == 0)
+    return true;
+#endif
   return _mgr->getOutboundTotal() > 0;
+}
+
+// Seconds until the next time-scheduled local task (currently only the
+// telemetry log sampler). Returns UINT32_MAX when nothing is pending.
+uint32_t MyMesh::secondsUntilNextScheduledWork() const {
+#if ENABLE_TELEMETRY_LOG
+  if (_telem_log) {
+    uint32_t interval_ms = _telem_log->getInterval() * 1000UL;
+    uint32_t elapsed_ms = millis() - _telem_log_last_ms;
+    if (elapsed_ms >= interval_ms)
+      return 0;
+    return (interval_ms - elapsed_ms + 999) / 1000;
+  }
+#endif
+  return UINT32_MAX;
 }

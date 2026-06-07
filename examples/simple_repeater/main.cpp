@@ -234,7 +234,16 @@ void loop() {
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #else
     if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
-      board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
+      // Sleep up to 30s but wake by the next scheduled work.
+      uint32_t sleep_secs = 30;
+      uint32_t until_work = the_mesh.secondsUntilNextScheduledWork();
+      if (until_work < sleep_secs)
+        sleep_secs = until_work;
+
+      if (sleep_secs == 0)
+        sleep_secs = 1;
+
+      board.sleep(sleep_secs); // Sleep. Wake at the cap or when receiving a LoRa packet
     }
 #endif
   }
