@@ -68,26 +68,20 @@ struct NeighbourInfo {
   int8_t snr; // multiplied by 4, user should divide to get float value
 };
 
+#ifndef FIRMWARE_BUILD_DATE
+  #define FIRMWARE_BUILD_DATE   "6 Jun 2026"
+#endif
+
+#ifndef FIRMWARE_VERSION
+  #define FIRMWARE_VERSION   "v1.16.0"
+#endif
+
 #define FIRMWARE_ROLE "repeater"
 
 #define PACKET_LOG_FILE  "/packet_log"
 
-#if ENABLE_TELEMETRY_LOG
-  #if ENABLE_I2C_EEPROM
-    #include <I2C_eeprom.h>
-  #endif
-#include <helpers/sensors/TelemetryLog.h>
-#define TELEMETRY_LOG_FILE  "/telem_log"
-#endif
-
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FILESYSTEM* _fs;
-#if ENABLE_TELEMETRY_LOG
-  TelemetryStorage* _telem_storage;
-  TelemetryLog* _telem_log;
-  uint32_t _telem_log_last_ms;
-  void logTelemetry();
-#endif
   uint32_t last_millis;
   uint64_t uptime_millis;
   unsigned long next_local_advert, next_flood_advert;
@@ -131,9 +125,6 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint8_t handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
-#if ENABLE_TELEMETRY_LOG
-  int handleTelemetryLogRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
-#endif
   mesh::Packet* createSelfAdvert();
 
   File openAppend(const char* fname);
@@ -187,11 +178,7 @@ protected:
 public:
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
 
-#if ENABLE_TELEMETRY_LOG
-  void begin(FILESYSTEM* fs, TelemetryStorage* telem_storage = NULL);
-#else
   void begin(FILESYSTEM* fs);
-#endif
   void sendNodeDiscoverReq();
   const char* getFirmwareVer() override { return FIRMWARE_VERSION; }
   const char* getBuildDate() override { return FIRMWARE_BUILD_DATE; }
@@ -221,12 +208,6 @@ public:
   }
 
   void dumpLogFile() override;
-#if ENABLE_TELEMETRY_LOG
-  bool setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride) override;
-  bool eraseTelemetryData() override;
-  void formatTelemetryLogStatusReply(char* reply) override;
-  void formatTelemetryLogFlagsReply(char* reply) override;
-#endif
   void setTxPower(int8_t power_dbm) override;
   void formatNeighborsReply(char *reply) override;
   void removeNeighbor(const uint8_t* pubkey, int key_len) override;

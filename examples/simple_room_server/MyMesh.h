@@ -26,6 +26,14 @@
 
 /* ------------------------------ Config -------------------------------- */
 
+#ifndef FIRMWARE_BUILD_DATE
+  #define FIRMWARE_BUILD_DATE   "6 Jun 2026"
+#endif
+
+#ifndef FIRMWARE_VERSION
+  #define FIRMWARE_VERSION   "v1.16.0"
+#endif
+
 #ifndef LORA_FREQ
   #define LORA_FREQ   915.0
 #endif
