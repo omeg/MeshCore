@@ -646,9 +646,9 @@ async def _fetch_log(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
 
-        # Only persist state on a clean complete pull. A partial would store
-        # an offset that doesn't match the file on disk after a crash.
-        if complete and pubkey_hex and len(buffer) > 0 and header is not None:
+        # Persist state matching the bytes just written to disk so partial
+        # pulls advance the resume offset instead of redoing the same range.
+        if pubkey_hex and len(buffer) > 0 and header is not None:
             prior_state = _load_state(_state_path(args.output_dir, pubkey_hex))
             new_state = dict(prior_state)
             new_state.update({
