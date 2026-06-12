@@ -929,6 +929,32 @@ bool TelemetryLog::update(uint32_t timestamp, CayenneLPP& lpp_data, int noise_fl
     memset(sample + sample_size, 0, stored_sample_size - sample_size);
   //MESH_DEBUG_PRINTLN("sample size: %u (stored %u)", sample_size, stored_sample_size);
 
+  // Fixed-size storage needs accounting against physical bytes, not the
+  // exported/logical byte count. If the next sample would make the RAM batch
+  // unflushable, persist the current batch and report "full" before accepting
+  // the new sample. That keeps stop() from later failing after partially
+  // stopping the logger.
+  uint32_t capacity = _storage->getCapacity();
+  if (capacity > 0) {
+    uint32_t stored_size = _storage->getDataSize();
+    if (stored_size > capacity || _buffer_size > capacity - stored_size)
+      return false;
+
+    if (stored_sample_size > capacity - stored_size - _buffer_size) {
+      if (_buffer_size > 0) {
+        if (!flushMemoryBuffer())
+          return false;
+
+        stored_size = _storage->getDataSize();
+        if (stored_size > capacity)
+          return false;
+      }
+
+      if (stored_sample_size > capacity - stored_size)
+        return false;
+    }
+  }
+
   // Flush to storage if the RAM buffer can't fit this sample.
   if (_buffer && _buffer_size + stored_sample_size > _buffer_capacity) {
     if (!flushMemoryBuffer())

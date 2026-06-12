@@ -1273,12 +1273,13 @@ void MyMesh::formatTelemetryLogStatusReply(char *reply) {
 
   if (_telem_log && _telem_storage) {
     uint32_t capacity = _telem_storage->getCapacity();
+    uint32_t stored_size = _telem_log->getStoredSize();
     uint32_t interval = _telem_log->getInterval();
-    if (capacity > 0 && count > 0 && interval > 0 && size > 0) {
-      if (size >= capacity) {
+    if (capacity > 0 && count > 0 && interval > 0 && stored_size > 0) {
+      if (stored_size >= capacity) {
         p = appendReply(reply, p, "\n   storage full");
       } else {
-        float remaining_frac = (float)(capacity - size) / (float)size;
+        float remaining_frac = (float)(capacity - stored_size) / (float)stored_size;
         // no overflow for any sane duration
         uint32_t eta_sec = (uint32_t)(remaining_frac * (float)count * (float)interval);
         uint32_t d = eta_sec / 86400;

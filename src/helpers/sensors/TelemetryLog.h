@@ -153,6 +153,7 @@ public:
   uint16_t getMask() const { return _mask; }
   uint32_t getSampleCount() const { return _sample_count; }
   uint32_t getTotalSize() const { return _file_size + _buffer_logical_size; }
+  uint32_t getStoredSize() const { return _storage ? _storage->getDataSize() + _buffer_size : 0; }
 
   // Get log size from storage, without an instance.
   static bool getSizeOffline(TelemetryStorage* storage, uint32_t* file_size);
