@@ -82,7 +82,10 @@ public:
   virtual void eraseLogFile() = 0;
   virtual void dumpLogFile() = 0;
 #if ENABLE_TELEMETRY_LOG
-  virtual bool setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride) = 0;
+  virtual bool isTelemetryLoggingActive() { return false; }
+  // Returns true when start/stop completed without dropping buffered telemetry.
+  // A forced stop may return false after stopping if it had to discard RAM data.
+  virtual bool setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride, bool force = false) = 0;
   virtual bool eraseTelemetryData() = 0;
   virtual void formatTelemetryLogStatusReply(char* reply) {
     strcpy(reply, "not supported");

@@ -140,7 +140,15 @@ example repeater in `examples/simple_repeater/`.
 
 Both backends report their byte count via `getDataSize()` and an optional
 upper bound via `getCapacity()`. `tlog status` uses the capacity (when known)
-to print a coarse "fills in ~Nd Nh" ETA.
+to print a coarse "fills in ~Nd Nh" ETA. Status distinguishes export bytes
+(the compact wire/file format fetched by host tools) from storage bytes (the
+physical bytes needed on the backend, including alignment padding and any
+unflushed RAM batch).
+
+When fixed-size storage fills, the logger continues appending samples to its
+RAM batch buffer. While the logger remains active, fetches read the stored log
+plus that RAM-only tail. Commands that would stop telemetry logging refuse to
+discard an unflushed tail unless the operator adds `force`.
 
 ### Operator workflow
 
@@ -148,9 +156,10 @@ The on-device half is driven entirely from the CLI:
 
 ```
 tlog start 60 volt,temp,humi 30   # 60s interval, three types, anchor every 30 samples
-tlog status                       # current state, sample count, byte count, ETA
+tlog status                       # current state, sample count, export/storage bytes, ETA
 tlog flags                        # currently-captured types
 tlog stop                         # flush RAM buffer, leave log on storage
+tlog stop force                   # stop anyway if the RAM tail cannot be flushed
 tlog erase                        # discard storage contents (requires stop first)
 ```
 

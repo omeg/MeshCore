@@ -557,6 +557,7 @@ static void query_mlx90614(uint8_t ch, uint8_t sub_ch, CayenneLPP& lpp) {
 static uint8_t init_vl53l0x(TwoWire* wire, uint8_t addr) {
   return VL53L0X.begin(addr, false, wire) ? 1 : 0;
 }
+
 static void query_vl53l0x(uint8_t ch, uint8_t, CayenneLPP& lpp) {
   VL53L0X_RangingMeasurementData_t measure;
   VL53L0X.rangingTest(&measure, false);

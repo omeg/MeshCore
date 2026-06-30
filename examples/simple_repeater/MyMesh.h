@@ -230,7 +230,8 @@ public:
 
   void dumpLogFile() override;
 #if ENABLE_TELEMETRY_LOG
-  bool setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride) override;
+  bool isTelemetryLoggingActive() override { return _telem_log != NULL; }
+  bool setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride, bool force = false) override;
   bool eraseTelemetryData() override;
   void formatTelemetryLogStatusReply(char* reply) override;
   void formatTelemetryLogFlagsReply(char* reply) override;

@@ -19,6 +19,29 @@ static uint32_t _atoi(const char* sp) {
   return n;
 }
 
+#if ENABLE_TELEMETRY_LOG
+static bool commandHasForceArg(const char* command, const char* prefix) {
+  size_t len = strlen(prefix);
+  return memcmp(command, prefix, len) == 0
+      && command[len] == ' '
+      && strcmp(command + len + 1, "force") == 0;
+}
+
+static bool stopTelemetryForCommand(CommonCLICallbacks* callbacks, bool force, char* reply) {
+  if (!callbacks->isTelemetryLoggingActive())
+    return true;
+
+  if (callbacks->setTelemetryLogging(false, 0, 0, 0, force))
+    return true;
+
+  if (force && !callbacks->isTelemetryLoggingActive())
+    return true;
+
+  strcpy(reply, "ERR: telemetry log buffer not flushed; add force");
+  return false;
+}
+#endif
+
 static bool isValidName(const char *n) {
   while (*n) {
     if (*n == '[' || *n == ']' || *n == '\\' || *n == ':' || *n == ',' || *n == '?' || *n == '*') return false;
@@ -215,20 +238,24 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
 void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
     if (memcmp(command, "poweroff", 8) == 0 || memcmp(command, "shutdown", 8) == 0) {
 #if ENABLE_TELEMETRY_LOG
-      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+      bool force = commandHasForceArg(command, "poweroff") || commandHasForceArg(command, "shutdown");
+      if (!stopTelemetryForCommand(_callbacks, force, reply))
+        return;
 #endif
       _board->powerOff();  // doesn't return
     } else if (memcmp(command, "reboot", 6) == 0) {
 #if ENABLE_TELEMETRY_LOG
-      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+      if (!stopTelemetryForCommand(_callbacks, commandHasForceArg(command, "reboot"), reply))
+        return;
 #endif
       _board->reboot();  // doesn't return
     } else if (memcmp(command, "clkreboot", 9) == 0) {
+#if ENABLE_TELEMETRY_LOG
+      if (!stopTelemetryForCommand(_callbacks, commandHasForceArg(command, "clkreboot"), reply))
+        return;
+#endif
       // Reset clock
       getRTCClock()->setCurrentTime(1715770351);  // 15 May 2024, 8:50pm
-#if ENABLE_TELEMETRY_LOG
-      _callbacks->setTelemetryLogging(false, 0, 0, 0);
-#endif
       _board->reboot();  // doesn't return
      } else if (memcmp(command, "advert.zerohop", 14) == 0 && (command[14] == 0 || command[14] == ' ')) {
       // send zerohop advert
@@ -250,7 +277,8 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       }
     } else if (memcmp(command, "start ota", 9) == 0) {
 #if ENABLE_TELEMETRY_LOG
-      _callbacks->setTelemetryLogging(false, 0, 0, 0);
+      if (!stopTelemetryForCommand(_callbacks, commandHasForceArg(command, "start ota"), reply))
+        return;
 #endif
       if (!_board->startOTAUpdate(_prefs->node_name, reply)) {
         strcpy(reply, "Error");
@@ -508,10 +536,15 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
         strcpy(reply, "   error");
       }
     } else if (memcmp(command, "tlog stop", 9) == 0) {
-      if (_callbacks->setTelemetryLogging(false, 0, 0, 0)) {
+      bool force = commandHasForceArg(command, "tlog stop");
+      if (!_callbacks->isTelemetryLoggingActive()) {
         strcpy(reply, "   telemetry logging off");
+      } else if (_callbacks->setTelemetryLogging(false, 0, 0, 0, force)) {
+        strcpy(reply, "   telemetry logging off");
+      } else if (!_callbacks->isTelemetryLoggingActive()) {
+        strcpy(reply, "   telemetry logging off (RAM buffer discarded)");
       } else {
-        strcpy(reply, "   error");
+        strcpy(reply, "   warning: RAM buffer not flushed; use 'tlog stop force'");
       }
     } else if (memcmp(command, "tlog status", 11) == 0) {
       _callbacks->formatTelemetryLogStatusReply(reply);

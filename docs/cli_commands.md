@@ -25,15 +25,36 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ## Operational
 
+### Power off the node
+**Usage:**
+- `poweroff`
+- `shutdown`
+- `poweroff force`
+- `shutdown force`
+
+**Note:** If telemetry logging is active and its RAM buffer cannot be flushed
+to storage, plain power-off commands are refused so the RAM-only tail can still
+be fetched. Add `force` to discard that tail and power off anyway.
+
+---
+
 ### Reboot the node
 **Usage:** 
 - `reboot`
+- `reboot force`
+
+**Note:** If telemetry logging is active and its RAM buffer cannot be flushed
+to storage, `reboot` is refused so the RAM-only tail can still be fetched.
+Use `reboot force` to discard that tail and reboot anyway.
 
 ---
 
 ### Reset the clock and reboot
 **Usage:**
 - `clkreboot`
+- `clkreboot force`
+
+**Note:** Same telemetry-log flush protection as `reboot`.
 
 ---
 
@@ -73,6 +94,11 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 ### Start an Over-The-Air (OTA) firmware update
 **Usage:**
 - `start ota`
+- `start ota force`
+
+**Note:** If telemetry logging is active and its RAM buffer cannot be flushed
+to storage, OTA start is refused. Use `start ota force` to discard the
+RAM-only telemetry tail and proceed.
 
 ---
 
@@ -206,9 +232,15 @@ interval. Changing flags or stride requires `tlog stop` + `tlog erase` first.
 ### Stop telemetry logging
 **Usage:**
 - `tlog stop`
+- `tlog stop force`
 
 **Note:** Flushes the in-RAM batch buffer to storage. The on-storage log is
 preserved and can still be fetched until it is explicitly erased.
+
+If storage is full or otherwise refuses the final flush, plain `tlog stop`
+leaves telemetry logging active and replies with a warning so the RAM-only
+tail can still be fetched from the live node. `tlog stop force` stops anyway,
+discarding the RAM-only tail if the final flush still cannot be written.
 
 ---
 
@@ -218,11 +250,14 @@ preserved and can still be fetched until it is explicitly erased.
 
 **Output:**
 - When logging is active:
-  - `logging on, <interval>s interval, <samples> samples, <bytes> bytes`
+  - `logging on, <interval>s interval, <samples> samples, <bytes> export bytes`
   - If the storage backend reports a fixed capacity, a second line is appended
-    with an ETA, e.g. `fills in ~3d 4h` (or `storage full`).
+    with an ETA, e.g. `fills in ~3d 4h`, or physical storage usage when full,
+    e.g. `storage full, <used>/<capacity> bytes`.
+  - If samples are still waiting in memory, a RAM-tail line is appended:
+    `RAM tail: <samples> samples, <export_bytes> export bytes, <storage_bytes> storage bytes`.
 - When a log is present on storage but not actively being written:
-  - `logging off, <bytes> bytes`
+  - `logging off, <bytes> export bytes`
 - When there is no usable log: `no telemetry log`.
 
 ---

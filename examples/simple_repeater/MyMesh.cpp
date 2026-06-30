@@ -1176,7 +1176,7 @@ void MyMesh::dumpLogFile() {
 }
 
 #if ENABLE_TELEMETRY_LOG
-bool MyMesh::setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride) {
+bool MyMesh::setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_s, uint16_t timestamp_stride, bool force) {
   if (enable) {
     if (_telem_log || !_telem_storage)
       return false;
@@ -1209,6 +1209,9 @@ bool MyMesh::setTelemetryLogging(bool enable, uint16_t flags, uint32_t interval_
     return false;
 
   bool ok = _telem_log->stop();
+  if (!ok && !force)
+    return false;
+
   delete _telem_log;
   _telem_log = NULL;
   return ok;
@@ -1264,21 +1267,25 @@ void MyMesh::formatTelemetryLogStatusReply(char *reply) {
   char line[80];
   char* p = reply;
   if (_telem_log) {
-    snprintf(line, sizeof(line), "   logging on, %us interval, %u samples, %u bytes",
+    snprintf(line, sizeof(line), "   logging on, %us interval, %u samples, %u export bytes",
              _telem_log->getInterval(), count, size);
   } else {
-    snprintf(line, sizeof(line), "   logging off, %u bytes", size);
+    snprintf(line, sizeof(line), "   logging off, %u export bytes", size);
   }
   p = appendReply(reply, p, line);
 
   if (_telem_log && _telem_storage) {
     uint32_t capacity = _telem_storage->getCapacity();
     uint32_t stored_size = _telem_log->getStoredSize();
+    uint16_t buffered_samples = _telem_log->getBufferedSampleCount();
+    uint16_t buffered_size = _telem_log->getBufferedSize();
+    uint16_t buffered_stored_size = _telem_log->getBufferedStoredSize();
     uint32_t interval = _telem_log->getInterval();
-    if (capacity > 0 && count > 0 && interval > 0 && stored_size > 0) {
+    if (capacity > 0 && stored_size > 0) {
       if (stored_size >= capacity) {
-        p = appendReply(reply, p, "\n   storage full");
-      } else {
+        snprintf(line, sizeof(line), "\n   storage full, %u/%u bytes", stored_size, capacity);
+        p = appendReply(reply, p, line);
+      } else if (count > 0 && interval > 0) {
         float remaining_frac = (float)(capacity - stored_size) / (float)stored_size;
         // no overflow for any sane duration
         uint32_t eta_sec = (uint32_t)(remaining_frac * (float)count * (float)interval);
@@ -1297,6 +1304,12 @@ void MyMesh::formatTelemetryLogStatusReply(char *reply) {
 
         p = appendReply(reply, p, line);
       }
+    }
+
+    if (buffered_samples > 0) {
+      snprintf(line, sizeof(line), "\n   RAM tail: %u samples, %u export bytes, %u storage bytes",
+               buffered_samples, buffered_size, buffered_stored_size);
+      p = appendReply(reply, p, line);
     }
   }
 }
@@ -1343,8 +1356,12 @@ void MyMesh::logTelemetry() {
   }
 
   if (!ok) {
-    MESH_DEBUG_PRINTLN("Telemetry log update failed, stopping");
-    setTelemetryLogging(false, 0, 0, 0);
+    MESH_DEBUG_PRINTLN("Telemetry log update failed");
+    if (setTelemetryLogging(false, 0, 0, 0)) {
+      MESH_DEBUG_PRINTLN("Telemetry log stopped");
+    } else {
+      MESH_DEBUG_PRINTLN("Telemetry log RAM buffer not flushed; keeping active");
+    }
   }
 }
 #endif

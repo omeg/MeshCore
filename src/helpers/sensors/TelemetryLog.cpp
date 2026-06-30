@@ -929,32 +929,10 @@ bool TelemetryLog::update(uint32_t timestamp, CayenneLPP& lpp_data, int noise_fl
     memset(sample + sample_size, 0, stored_sample_size - sample_size);
   //MESH_DEBUG_PRINTLN("sample size: %u (stored %u)", sample_size, stored_sample_size);
 
-  // Fixed-size storage needs accounting against physical bytes, not the
-  // exported/logical byte count. If the next sample would make the RAM batch
-  // unflushable, persist the current batch and report "full" before accepting
-  // the new sample. That keeps stop() from later failing after partially
-  // stopping the logger.
-  uint32_t capacity = _storage->getCapacity();
-  if (capacity > 0) {
-    uint32_t stored_size = _storage->getDataSize();
-    if (stored_size > capacity || _buffer_size > capacity - stored_size)
-      return false;
-
-    if (stored_sample_size > capacity - stored_size - _buffer_size) {
-      if (_buffer_size > 0) {
-        if (!flushMemoryBuffer())
-          return false;
-
-        stored_size = _storage->getDataSize();
-        if (stored_size > capacity)
-          return false;
-      }
-
-      if (stored_sample_size > capacity - stored_size)
-        return false;
-    }
-  }
-
+  // Keep accepting samples into RAM even when fixed-size storage is full. A
+  // flush failure is only fatal once the RAM buffer cannot fit another sample.
+  // Until then, readRange() can still export storage plus the live RAM tail.
+  //
   // Flush to storage if the RAM buffer can't fit this sample.
   if (_buffer && _buffer_size + stored_sample_size > _buffer_capacity) {
     if (!flushMemoryBuffer())
@@ -988,24 +966,39 @@ bool TelemetryLog::readRange(uint32_t offset, uint8_t* dest, uint32_t len, uint3
   if (len == 0 || offset >= total)
     return true;
 
+  TelemetryLogLayout layout;
+  uint8_t align = (uint8_t)_storage->getRequiredAlignment();
+  if (!initLayout(&layout, _channel_count, align, _timestamp_stride, _interval,
+                  _channel_map, _channel_mask, _channel_name))
+    return false;
+
   uint32_t copied = 0;
   if (offset < _file_size) {
     uint32_t disk_len = min<uint32_t>(len, _file_size - offset);
-    uint32_t disk_read = 0;
-    if (!TelemetryLog::readRangeOffline(_storage, offset, dest, disk_len, &disk_read))
-      return false;
+    uint32_t want = disk_len;
 
-    copied = disk_read;
+    if (offset < exportHeaderSize(layout)) {
+      uint8_t header[TELEMETRY_LOG_EXPORT_HEADER_BYTES
+          + TELEMETRY_LOG_EXPORT_CHANNEL_ENTRY_BYTES * TELEMETRY_LOG_MAX_CHANNELS];
+      buildExportHeader(layout, header);
+      uint32_t head_len = min<uint32_t>(want, exportHeaderSize(layout) - offset);
+      memcpy(dest, header + offset, head_len);
+      copied = head_len;
+    }
+
+    if (copied < want) {
+      uint32_t body_offset = (offset + copied) - exportHeaderSize(layout);
+      if (!copyLogicalBodyFromFile(_storage, layout, body_offset, dest + copied,
+                                   want - copied, NULL))
+        return false;
+
+      copied = want;
+    }
     //MESH_DEBUG_PRINTLN("readRange: read from %u size %u", offset, disk_len);
   }
 
   uint32_t next_offset = offset + copied;
   if (copied < len && next_offset >= _file_size && _buffer_sample_count > 0) {
-    TelemetryLogLayout layout;
-    uint8_t align = (uint8_t)_storage->getRequiredAlignment();
-    if (!initLayout(&layout, _channel_count, align, _timestamp_stride, _interval,
-                    _channel_map, _channel_mask, _channel_name))
-      return false;
     uint32_t buffer_offset = next_offset - _file_size;
     uint32_t buffer_len = min<uint32_t>(len - copied, _buffer_logical_size - buffer_offset);
     uint32_t flushed_logical_body_size = _file_size - exportHeaderSize(layout);

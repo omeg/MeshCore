@@ -139,7 +139,8 @@ public:
   // `sensors` (optional) supplies sensor names for non-self channels.
   bool start(CayenneLPP& sample, SensorManager* sensors = NULL);
 
-  // Flush RAM buffer to storage.
+  // Flush RAM buffer to storage. Returns false if the buffered tail cannot be
+  // persisted; callers that keep this instance alive can still read the tail.
   bool stop();
 
   // Append one sample. The LPP layout must match what was discovered at start().
@@ -154,6 +155,9 @@ public:
   uint32_t getSampleCount() const { return _sample_count; }
   uint32_t getTotalSize() const { return _file_size + _buffer_logical_size; }
   uint32_t getStoredSize() const { return _storage ? _storage->getDataSize() + _buffer_size : 0; }
+  uint16_t getBufferedSampleCount() const { return _buffer_sample_count; }
+  uint16_t getBufferedSize() const { return _buffer_logical_size; }
+  uint16_t getBufferedStoredSize() const { return _buffer_size; }
 
   // Get log size from storage, without an instance.
   static bool getSizeOffline(TelemetryStorage* storage, uint32_t* file_size);
