@@ -90,6 +90,11 @@ RESP_TELEM_LOG_NO_FILE     = 0x01
 RESP_TELEM_LOG_BAD_REQ     = 0x02
 RESP_TELEM_LOG_READ_FAIL   = 0x03
 RESP_TELEM_LOG_UNAUTH      = 0x04
+RESP_TELEM_LOG_NOT_ACTIVE  = 0x05
+RESP_TELEM_LOG_RESTART_FAIL = 0x06
+
+TELEM_LOG_CMD_FETCH        = 0x00
+TELEM_LOG_CMD_RESTART      = 0x01
 
 TELEM_LOG_STATUS_NAMES = {
     RESP_TELEM_LOG_OK:        "ok",
@@ -97,6 +102,8 @@ TELEM_LOG_STATUS_NAMES = {
     RESP_TELEM_LOG_BAD_REQ:   "bad_request",
     RESP_TELEM_LOG_READ_FAIL: "read_failed",
     RESP_TELEM_LOG_UNAUTH:    "unauthorized",
+    RESP_TELEM_LOG_NOT_ACTIVE: "not_active",
+    RESP_TELEM_LOG_RESTART_FAIL: "restart_failed",
 }
 
 # Per-chunk byte ceiling. The companion's BLE notification framing tops out at
@@ -253,15 +260,27 @@ class FetchSession:
             self.mc = None
 
     async def request_chunk(self, offset: int, chunk_size: int, timeout: float | None = None) -> LogChunk:
+        return await self._request_log_command(TELEM_LOG_CMD_FETCH, offset, chunk_size, timeout)
+
+    async def restart_log(self, timeout: float | None = None) -> LogChunk:
+        return await self._request_log_command(TELEM_LOG_CMD_RESTART, 0, 0, timeout)
+
+    async def _request_log_command(
+        self,
+        command: int,
+        offset: int,
+        chunk_size: int,
+        timeout: float | None = None,
+    ) -> LogChunk:
         """One round trip: request -> BINARY_RESPONSE -> parsed LogChunk."""
         assert self.mc is not None and self.repeater is not None
         actual_timeout = self.args.timeout if timeout is None else timeout
 
         # Telemetry-log request payload (the "request_data" tail of a binary
         # request on the companion protocol):
-        #   [version][chunk_len][reserved=0][offset(4 LE)][nonce(4 LE)]
+        #   [version][chunk_len][command][offset(4 LE)][nonce(4 LE)]
         nonce = random.getrandbits(32)
-        req = bytes([TELEM_LOG_REQ_VERSION, chunk_size & 0xFF, 0]) \
+        req = bytes([TELEM_LOG_REQ_VERSION, chunk_size & 0xFF, command & 0xFF]) \
             + struct.pack("<I", offset) \
             + struct.pack("<I", nonce)
 
@@ -667,6 +686,26 @@ async def _fetch_log(args: argparse.Namespace) -> int:
             # prior_state are preserved unchanged.
             _save_state(_state_path(args.output_dir, pubkey_hex), new_state)
 
+        if complete and args.restart_after_fetch and pubkey_hex:
+            if not logging_active:
+                raise ProtocolError("telemetry log restart failed: not_active")
+
+            restart_session = FetchSession(args)
+            try:
+                await restart_session.connect()
+                restart = await restart_session.restart_log()
+                if restart.status != RESP_TELEM_LOG_OK:
+                    status_name = TELEM_LOG_STATUS_NAMES.get(
+                        restart.status, f"unknown({restart.status})"
+                    )
+                    raise ProtocolError(f"telemetry log restart failed: {status_name}")
+                print(
+                    f"restarted telemetry log on {short_pubkey(restart_session.repeater_pubkey_hex)}",
+                    file=sys.stderr,
+                )
+            finally:
+                await restart_session.close()
+
     return 0 if complete else 1
 
 
@@ -719,6 +758,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir", default=".",
         help="Directory for the .telemetry output file. Created if missing. Default: .",
+    )
+    parser.add_argument(
+        "--restart-after-fetch",
+        action="store_true",
+        help="After a complete pull, ask the repeater to discard the fetched log "
+             "and restart telemetry logging with the current active parameters.",
     )
 
     return parser

@@ -149,7 +149,7 @@ the reply layout and the permission semantics.
 Not defined in `BaseChatMesh`. The example repeater firmware uses request
 type `0x08` to fetch a chunk of the responder's persistent telemetry log
 (admin-only). Request body is 12 bytes (req type / version / chunk_len /
-reserved / offset / nonce); the response carries a 19-byte status header
+command / offset / nonce); the response carries a 19-byte status header
 followed by raw log bytes. See
 [Telemetry -> Mesh request/response](./telemetry.md#mesh-requestresponse) for
 the full field layout, status codes, and routing rules.

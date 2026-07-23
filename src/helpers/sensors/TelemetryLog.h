@@ -151,6 +151,7 @@ public:
   bool readRange(uint32_t offset, uint8_t* dest, uint32_t len, uint32_t* bytes_read) const;
 
   uint32_t getInterval() const { return _interval; }
+  uint16_t getTimestampStride() const { return _timestamp_stride; }
   uint16_t getMask() const { return _mask; }
   uint32_t getSampleCount() const { return _sample_count; }
   uint32_t getTotalSize() const { return _file_size + _buffer_logical_size; }

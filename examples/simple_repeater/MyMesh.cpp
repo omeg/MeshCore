@@ -61,9 +61,14 @@
 #define RESP_TELEM_LOG_BAD_REQ      0x02
 #define RESP_TELEM_LOG_READ_FAIL    0x03
 #define RESP_TELEM_LOG_UNAUTH       0x04
+#define RESP_TELEM_LOG_NOT_ACTIVE   0x05
+#define RESP_TELEM_LOG_RESTART_FAIL 0x06
 
 #define TELEM_LOG_REQ_VERSION       0x01
 #define TELEM_LOG_RESP_VERSION      0x01
+
+#define TELEM_LOG_CMD_FETCH         0x00
+#define TELEM_LOG_CMD_RESTART       0x01
 
 // MAX_FRAME_SIZE is 172, PUSH_CODE_BINARY_RESPONSE header is 6
 // (2 in reality, 4 overlaps with our header which is 19).
@@ -231,7 +236,7 @@ uint8_t MyMesh::handleAnonClockReq(const mesh::Identity& sender, uint32_t sender
 }
 
 #if ENABLE_TELEMETRY_LOG
-// request:  [REQ_TYPE_GET_TELEMETRY_LOG(1)][version(1)][chunk_len(1)][reserved(1)][offset(4)][nonce(4)]
+// request:  [REQ_TYPE_GET_TELEMETRY_LOG(1)][version(1)][chunk_len(1)][command(1)][offset(4)][nonce(4)]
 // response: [sender_timestamp(4)][status(1)][version(1)][chunk_len(1)][total_size(4)][offset(4)][remaining(4)][chunk_data(chunk_len)]
 int MyMesh::handleTelemetryLogRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len) {
   uint8_t* ptr = reply_data;
@@ -261,6 +266,27 @@ int MyMesh::handleTelemetryLogRequest(ClientInfo* sender, uint32_t sender_timest
     return writeHeader(sender_timestamp, RESP_TELEM_LOG_UNAUTH, 0, 0, 0, 0);
 
   if (payload_len < 12 || req_version != TELEM_LOG_REQ_VERSION)
+    return writeHeader(sender_timestamp, RESP_TELEM_LOG_BAD_REQ, 0, 0, 0, 0);
+
+  uint8_t command = payload[3];
+  if (command == TELEM_LOG_CMD_RESTART) {
+    if (_telem_log == NULL)
+      return writeHeader(sender_timestamp, RESP_TELEM_LOG_NOT_ACTIVE, 0, 0, 0, 0);
+
+    uint16_t flags = _telem_log->getMask();
+    uint32_t interval_s = _telem_log->getInterval();
+    uint16_t timestamp_stride = _telem_log->getTimestampStride();
+
+    bool stopped_cleanly = setTelemetryLogging(false, 0, 0, 0, true);
+    if (!stopped_cleanly && _telem_log != NULL)
+      return writeHeader(sender_timestamp, RESP_TELEM_LOG_RESTART_FAIL, 0, 0, 0, 0);
+
+    if (!setTelemetryLogging(true, flags, interval_s, timestamp_stride))
+      return writeHeader(sender_timestamp, RESP_TELEM_LOG_RESTART_FAIL, 0, 0, 0, 0);
+    return writeHeader(sender_timestamp, RESP_TELEM_LOG_OK, 0, 0, 0, 0);
+  }
+
+  if (command != TELEM_LOG_CMD_FETCH)
     return writeHeader(sender_timestamp, RESP_TELEM_LOG_BAD_REQ, 0, 0, 0, 0);
 
   uint8_t chunk_len = payload[2];

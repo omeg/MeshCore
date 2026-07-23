@@ -182,7 +182,7 @@ Request body (12 bytes):
 | 0      | 1    | req type      | `0x08` (`REQ_TYPE_GET_TELEMETRY_LOG`)                         |
 | 1      | 1    | version       | `0x01` (`TELEM_LOG_REQ_VERSION`)                              |
 | 2      | 1    | chunk_len     | Max bytes of log data to return (0 = max allowed)             |
-| 3      | 1    | reserved      | Must be `0`                                                   |
+| 3      | 1    | command       | `0x00` fetch chunk, `0x01` restart active log with current parameters |
 | 4      | 4    | offset (LE)   | Byte offset into the log to start reading                     |
 | 8      | 4    | nonce (LE)    | Caller-supplied nonce; opaque to the responder                |
 
@@ -208,6 +208,12 @@ Status values (low 7 bits):
 | `0x02` | `RESP_TELEM_LOG_BAD_REQ`   | Wrong version or malformed request                       |
 | `0x03` | `RESP_TELEM_LOG_READ_FAIL` | Storage read error (`total_size` / `offset` still valid) |
 | `0x04` | `RESP_TELEM_LOG_UNAUTH`    | Sender is not an admin client                            |
+| `0x05` | `RESP_TELEM_LOG_NOT_ACTIVE` | Restart requested, but telemetry logging is not active   |
+| `0x06` | `RESP_TELEM_LOG_RESTART_FAIL` | Restart requested, but the new log could not be started |
+
+For command `0x01`, the responder discards the active log, reinitializes the
+storage backend, and starts a new telemetry log using the current active
+`interval_s`, flags, and `timestamp_stride`.
 
 Chunk size considerations:
 
