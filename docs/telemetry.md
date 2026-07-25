@@ -150,6 +150,16 @@ RAM batch buffer. While the logger remains active, fetches read the stored log
 plus that RAM-only tail. Commands that would stop telemetry logging refuse to
 discard an unflushed tail unless the operator adds `force`.
 
+If the storage has less than one full RAM batch left, the logger first writes
+the largest prefix that ends on a complete sample. This avoids stranding the
+last partial batch of storage capacity; only the few bytes too small for one
+more complete stored record remain unused before the RAM-only tail fills.
+
+Once neither storage nor RAM can hold the next complete sample, no further
+samples are accepted and the existing stored-plus-RAM log remains fetchable.
+A normal stop continues to protect that RAM tail; a forced stop or remote
+restart may discard the tail and then start with freshly initialized storage.
+
 ### Operator workflow
 
 The on-device half is driven entirely from the CLI:

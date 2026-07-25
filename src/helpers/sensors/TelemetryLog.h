@@ -77,6 +77,7 @@ public:
 
 // Filesystem-backed storage. Used for QSPI flash or similar LittleFS/fs::FS volumes.
 // Writes are 4-byte aligned because the underlying QSPI flash requires aligned access.
+#if !defined(NATIVE_TELEMETRY_TEST)
 class QSPIFlashTelemetryStorage : public TelemetryStorage {
 public:
   // `capacity` is the upper bound used for ETA computations; 0 means "unknown"
@@ -95,6 +96,7 @@ private:
   const char* _filename;
   uint32_t _capacity;
 };
+#endif
 
 #if ENABLE_I2C_EEPROM
 // I2C EEPROM-backed storage. Designed for AT24C256C-class devices (32 KiB)
