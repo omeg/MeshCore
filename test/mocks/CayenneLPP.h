@@ -39,8 +39,9 @@ public:
   }
 
   void reset() { _size = 0; }
-  uint8_t getSize() { return _size; }
+  uint8_t getSize() const { return _size; }
   uint8_t* getBuffer() { return _buffer; }
+  const uint8_t* getBuffer() const { return _buffer; }
 
   bool addRaw(uint8_t channel, uint8_t type,
               std::initializer_list<uint8_t> bytes) {
