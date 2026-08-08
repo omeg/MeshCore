@@ -37,7 +37,7 @@ static uint32_t bsec_last_save_ms    = 0;
 #define BSEC_SAVE_INTERVAL_MS (8UL * 60 * 60 * 1000) // 8 hour state-save interval
 #endif
 
-#ifdef ENV_INCLUDE_BME680
+#if ENV_INCLUDE_BME680
 #ifndef TELEM_BME680_ADDRESS
 #define TELEM_BME680_ADDRESS 0x76
 #endif
@@ -283,7 +283,7 @@ static void query_ahtx0(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 }
 #endif
 
-#ifdef ENV_INCLUDE_BME680
+#if ENV_INCLUDE_BME680
 static uint8_t init_bme680(TwoWire*, uint8_t addr) {
   // Wire was set in the static constructor; begin() takes address only.
   return BME680.begin(addr) ? 1 : 0;
@@ -841,13 +841,13 @@ struct SensorDef {
 
 static const SensorDef SENSOR_TABLE[] = {
 #if ENV_INCLUDE_AHTX0
-  { TELEM_AHTX_ADDRESS,    "AHT10/AHT20", init_ahtx0,    query_ahtx0    },
+  { TELEM_AHTX_ADDRESS,    "AHT10/AHT20",  init_ahtx0,    query_ahtx0    },
 #endif
-#ifdef ENV_INCLUDE_BME680
+#if ENV_INCLUDE_BME680
   { TELEM_BME680_ADDRESS,  "BME680",       init_bme680,   query_bme680   },
 #endif
 #if ENV_INCLUDE_BME680_BSEC
-  { TELEM_BME680_ADDRESS,  "BME680+BSEC",   init_bme680_bsec, query_bme680_bsec },
+  { TELEM_BME680_ADDRESS,  "BME680+BSEC",  init_bme680_bsec, query_bme680_bsec },
 #endif
 #if ENV_INCLUDE_BME280
   { TELEM_BME280_ADDRESS,  "BME280",       init_bme280,   query_bme280   },
