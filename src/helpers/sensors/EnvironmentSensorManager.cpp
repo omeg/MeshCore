@@ -191,6 +191,14 @@ static uint8_t rak12005_count = 0; // samples accumulated
 static uint8_t rak12005_state = 0; // latest debounced value
 #endif
 
+#if ENV_INCLUDE_BMI160
+#ifndef TELEM_BMI160_ADDRESS
+#define TELEM_BMI160_ADDRESS 0x68
+#endif
+#include <BMI160Gen.h>
+// the library defines a global sensor variable as BMI160
+#endif
+
 #if ENV_INCLUDE_GPS && defined(RAK_BOARD) && !defined(RAK_WISMESH_TAG)
 #define RAK_WISBLOCK_GPS
 #endif
@@ -819,6 +827,68 @@ static void query_bme680_bsec(uint8_t ch, uint8_t, CayenneLPP& lpp) {
 }
 #endif
 
+#if ENV_INCLUDE_BMI160
+constexpr int BMI160_ACCEL_RANGE = 2; // g
+constexpr int BMI160_GYRO_RANGE = 250; // degrees/s
+
+static uint8_t init_bmi160(TwoWire* wire, uint8_t) {
+  if (!BMI160.begin(BMI160GenClass::I2C_MODE, *wire, TELEM_BMI160_ADDRESS, -1))
+    return 0;
+
+  // TODO: configurable ranges
+  BMI160.setAccelerometerRange(BMI160_ACCEL_RANGE);
+  BMI160.setGyroRange(BMI160_GYRO_RANGE);
+  BMI160.setAccelerometerRate(25); // Hz
+  BMI160.setGyroRate(25);
+
+#if MESH_DEBUG
+  // TODO: apply calibration
+  float accel_offsets[3] = {
+    BMI160.getAccelerometerOffset(X_AXIS), // mg
+    BMI160.getAccelerometerOffset(Y_AXIS),
+    BMI160.getAccelerometerOffset(Z_AXIS)
+  };
+
+  float gyro_offsets[3] = {
+    BMI160.getGyroOffset(X_AXIS), // degrees/s
+    BMI160.getGyroOffset(Y_AXIS),
+    BMI160.getGyroOffset(Z_AXIS)
+  };
+
+  MESH_DEBUG_PRINTLN("Accel offset [%.2f, %.2f, %.2f], gyro offset [%.2f, %.2f, %.2f]",
+    accel_offsets[0], accel_offsets[1], accel_offsets[2],
+    gyro_offsets[0], gyro_offsets[1], gyro_offsets[2]);
+#endif
+
+  return 1;
+}
+
+static void query_bmi160(uint8_t ch, uint8_t, CayenneLPP& lpp) {
+  int ax_raw, ay_raw, az_raw;
+  int gx_raw, gy_raw, gz_raw;
+
+  BMI160.readMotionSensor(ax_raw, ay_raw, az_raw, gx_raw, gy_raw, gz_raw);
+
+  // These must match the ranges selected during initialization.
+  constexpr float BMI160_ACCEL_SCALE = (float)BMI160_ACCEL_RANGE / 32768.0f; // raw -> g
+  constexpr float BMI160_GYRO_SCALE  = (float)BMI160_GYRO_RANGE / 32768.0f; // raw -> degrees/s
+
+  lpp.addAccelerometer(
+    ch,
+    ax_raw * BMI160_ACCEL_SCALE,
+    ay_raw * BMI160_ACCEL_SCALE,
+    az_raw * BMI160_ACCEL_SCALE
+  );
+
+  lpp.addGyrometer(
+    ch,
+    gx_raw * BMI160_GYRO_SCALE,
+    gy_raw * BMI160_GYRO_SCALE,
+    gz_raw * BMI160_GYRO_SCALE
+  );
+}
+#endif
+
 // ============================================================
 // Sensor descriptor table
 //
@@ -890,6 +960,9 @@ static const SensorDef SENSOR_TABLE[] = {
 #endif
 #if ENV_INCLUDE_VEML7700
   { TELEM_VEML7700_ADDRESS,"VEML7700",     init_veml7700, query_veml7700 },
+#endif
+#if ENV_INCLUDE_BMI160
+  { TELEM_BMI160_ADDRESS,  "BMI160",       init_bmi160,   query_bmi160 },
 #endif
   { 0, nullptr, nullptr, nullptr }  // sentinel — keeps the array non-empty
 };
