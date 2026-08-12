@@ -77,7 +77,9 @@ void UITask::renderCurrScreen() {
     _display->setCursor(0, 0);
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
-    _display->print(_node_prefs->node_name);
+    char display_name[sizeof(_node_prefs->node_name)];
+    _display->translateUTF8ToBlocks(display_name, _node_prefs->node_name, sizeof(display_name));
+    _display->print(display_name);
 
     // freq / sf
     _display->setCursor(0, 20);

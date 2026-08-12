@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <helpers/UTF8Helpers.h>
 
 using ColorVal = uint16_t;
 
@@ -51,20 +52,9 @@ public:
     print(str);
   }
   
-  // convert UTF-8 characters to displayable block characters for compatibility
+  // Transliterate Latin diacritics and use blocks for unsupported Unicode.
   virtual void translateUTF8ToBlocks(char* dest, const char* src, size_t dest_size) {
-    size_t j = 0;
-    for (size_t i = 0; src[i] != 0 && j < dest_size - 1; i++) {
-      unsigned char c = (unsigned char)src[i];
-      if (c >= 32 && c <= 126) {
-        dest[j++] = c;  // ASCII printable
-      } else if (c >= 0x80) {
-        dest[j++] = '\xDB';  // CP437 full block █
-        while (src[i+1] && (src[i+1] & 0xC0) == 0x80) 
-          i++;  // skip UTF-8 continuation bytes
-      }
-    }
-    dest[j] = 0;
+    mesh::transliterateUtf8ForDisplay(dest, src, dest_size);
   }
   
   // draw text with ellipsis if it exceeds max_width

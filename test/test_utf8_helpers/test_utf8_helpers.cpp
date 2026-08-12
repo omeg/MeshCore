@@ -32,6 +32,51 @@ TEST(UTF8Helpers, RejectsUnexpectedContinuationByte) {
   EXPECT_EQ(1u, mesh::validUtf8PrefixLength(invalid, sizeof(invalid)));
 }
 
+TEST(UTF8Helpers, TransliteratesPolishDiacritics) {
+  char display_text[96];
+
+  mesh::transliterateUtf8ForDisplay(
+      display_text, "Zażółć gęślą jaźń / ZAŻÓŁĆ GĘŚLĄ JAŹŃ", sizeof(display_text));
+
+  EXPECT_STREQ("Zazolc gesla jazn / ZAZOLC GESLA JAZN", display_text);
+}
+
+TEST(UTF8Helpers, TransliteratesCommonLatinDiacritics) {
+  char display_text[64];
+
+  mesh::transliterateUtf8ForDisplay(display_text, "Český déjà vu", sizeof(display_text));
+
+  EXPECT_STREQ("Cesky deja vu", display_text);
+}
+
+TEST(UTF8Helpers, RemovesCombiningDiacritics) {
+  char display_text[16];
+
+  mesh::transliterateUtf8ForDisplay(display_text, "Cafe\u0301", sizeof(display_text));
+
+  EXPECT_STREQ("Cafe", display_text);
+}
+
+TEST(UTF8Helpers, UsesOneBlockPerUnsupportedCodePoint) {
+  char display_text[16];
+  const char expected[] = {
+      static_cast<char>(0xDB), static_cast<char>(0xDB), static_cast<char>(0xDB), 0};
+
+  mesh::transliterateUtf8ForDisplay(display_text, "🔋🇵🇱", sizeof(display_text));
+
+  EXPECT_STREQ(expected, display_text);
+}
+
+TEST(UTF8Helpers, HandlesEmptyDestinationAndNullSource) {
+  char display_text[] = "unchanged";
+  char empty_source_result[2] = {'X', 0};
+
+  EXPECT_EQ(0u, mesh::transliterateUtf8ForDisplay(display_text, "ą", 0));
+  EXPECT_STREQ("unchanged", display_text);
+  EXPECT_EQ(0u, mesh::transliterateUtf8ForDisplay(empty_source_result, nullptr, sizeof(empty_source_result)));
+  EXPECT_STREQ("", empty_source_result);
+}
+
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

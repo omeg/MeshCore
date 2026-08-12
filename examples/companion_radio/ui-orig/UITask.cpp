@@ -200,6 +200,9 @@ void UITask::renderCurrScreen() {
   if (_display == NULL) return;  // assert() ??
 
   char tmp[80];
+  char display_node_name[sizeof(_node_prefs->node_name)];
+  _display->translateUTF8ToBlocks(
+      display_node_name, _node_prefs->node_name, sizeof(display_node_name));
   if (_alert[0]) {
     _display->setTextSize(1.4);
     uint16_t textWidth = _display->getTextWidth(_alert);
@@ -214,13 +217,17 @@ void UITask::renderCurrScreen() {
     _display->setCursor(0, 0);
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
-    _display->print(_node_prefs->node_name);
+    _display->print(display_node_name);
 
     _display->setCursor(0, 12);
     _display->setColor(UIColor::secondary_txt);
-    _display->print(_origin);
+    char display_origin[sizeof(_origin)];
+    _display->translateUTF8ToBlocks(display_origin, _origin, sizeof(display_origin));
+    _display->print(display_origin);
     _display->setCursor(0, 24);
-    _display->print(_msg);
+    char display_msg[sizeof(_msg)];
+    _display->translateUTF8ToBlocks(display_msg, _msg, sizeof(display_msg));
+    _display->print(display_msg);
 
     _display->setCursor(_display->width() - 28, 9);
     _display->setTextSize(2);
@@ -245,7 +252,7 @@ void UITask::renderCurrScreen() {
     _display->setCursor(0, 0);
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
-    _display->print(_node_prefs->node_name);
+    _display->print(display_node_name);
 
     // battery voltage
     renderBatteryIndicator(_board->getBattMilliVolts());

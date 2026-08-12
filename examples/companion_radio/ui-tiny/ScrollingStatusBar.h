@@ -69,6 +69,8 @@ public:
     _last_ble_on = ble_on;
 
     float volts = batt_millivolts / 1000.0f;
+    char display_name[sizeof(_last_name)];
+    display.translateUTF8ToBlocks(display_name, node_name, sizeof(display_name));
 
     snprintf(_status, sizeof(_status),
       "%s" STATUS_BAR_SEPARATOR
@@ -77,7 +79,7 @@ public:
       "GPS:%s" STATUS_BAR_SEPARATOR
       "BLE:%s"
       " - ",  // trailing gap before the text loops
-      node_name,
+      display_name,
       volts,
       buzzer_quiet ? "OFF" : "ON",
       gps_on ? "ON" : "OFF",
