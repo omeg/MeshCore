@@ -1,8 +1,48 @@
+#include <Arduino.h>
+
+#ifdef DISPLAY_CLASS
+
 #include "UITask.h"
 #include <helpers/TxtDataHelpers.h>
 #include "../MyMesh.h"
 #include "target.h"
+
 #include <time.h>
+
+#if UI_ROTARY_INPUT_GPIO
+  #include <helpers/ui/GpioRotaryInput.h>
+  #if !defined(PIN_ROTARY_CLK) || !defined(PIN_ROTARY_DT)
+    #error "UI_ROTARY_INPUT_GPIO requires PIN_ROTARY_CLK and PIN_ROTARY_DT"
+  #endif
+  #ifndef PIN_ROTARY_BUTTON
+    #define PIN_ROTARY_BUTTON GpioRotaryInput::defaultButtonPin()
+  #endif
+  #ifndef ROTARY_TRANSITIONS_PER_DETENT
+    #define ROTARY_TRANSITIONS_PER_DETENT 4
+  #endif
+  #ifndef ROTARY_REVERSE
+    #define ROTARY_REVERSE 0
+  #endif
+  #if defined(CONFIG_IDF_TARGET_ESP32S3)
+    static_assert((PIN_ROTARY_CLK < 26 || PIN_ROTARY_CLK > 32) &&
+                  (PIN_ROTARY_DT < 26 || PIN_ROTARY_DT > 32),
+                  "ESP32-S3 GPIO26-32 are used by flash/PSRAM; choose other rotary CLK/DT pins");
+    static_assert(PIN_ROTARY_BUTTON < 26 || PIN_ROTARY_BUTTON > 32,
+                  "ESP32-S3 GPIO26-32 are used by flash/PSRAM; choose another rotary button pin or -1");
+  #endif
+  static_assert(ROTARY_TRANSITIONS_PER_DETENT > 0 && ROTARY_TRANSITIONS_PER_DETENT <= 255,
+                "ROTARY_TRANSITIONS_PER_DETENT must be between 1 and 255");
+  static GpioRotaryInput ui_rotary_input(PIN_ROTARY_CLK, PIN_ROTARY_DT, PIN_ROTARY_BUTTON,
+                                        ROTARY_TRANSITIONS_PER_DETENT, ROTARY_REVERSE);
+  #ifndef UI_HAS_ROTARY_INPUT
+    #define UI_HAS_ROTARY_INPUT 1
+  #endif
+#elif defined(UI_HAS_ROTARY_INPUT)
+  #include <helpers/ui/RotaryInput.h>
+  // target.h declares the variant backend (an object or a reference).
+  static RotaryInput& ui_rotary_input = rotary_input;
+#endif
+
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
 #endif
@@ -25,8 +65,10 @@
   #define UI_RECENT_LIST_SIZE 4
 #endif
 
-#if UI_HAS_JOYSTICK || UI_HAS_ROTARY_INPUT
+#if UI_HAS_JOYSTICK || UI_HAS_NAV_INPUT
   #define PRESS_LABEL "press Enter"
+#elif defined(UI_HAS_ROTARY_INPUT)
+  #define PRESS_LABEL (ui_rotary_input.buttonPin() >= 0 ? "press knob" : "long press")
 #else
   #define PRESS_LABEL "long press"
 #endif
@@ -379,13 +421,15 @@ public:
           32, 32);
       display.setColor(UIColor::secondary_txt);
       display.setTextSize(1);
-      display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);
+      snprintf(tmp, sizeof(tmp), "toggle: %s", PRESS_LABEL);
+      display.drawTextCentered(display.width() / 2, 64 - 11, tmp);
 #endif
     } else if (_page == HomePage::ADVERT) {
       display.setColor(UIColor::corp_blue);
       display.drawXbm((display.width() - 32) / 2, 18, advert_icon, 32, 32);
       display.setColor(UIColor::secondary_txt);
-      display.drawTextCentered(display.width() / 2, 64 - 11, "advert: " PRESS_LABEL);
+      snprintf(tmp, sizeof(tmp), "advert: %s", PRESS_LABEL);
+      display.drawTextCentered(display.width() / 2, 64 - 11, tmp);
 #if ENV_INCLUDE_GPS == 1
     } else if (_page == HomePage::GPS) {
       LocationProvider* nmea = sensors.getLocationProvider();
@@ -539,7 +583,8 @@ public:
         return 1000; // more frequent updates just after req
       } else if (count < DISCOVERED_NODES_TABLE_SIZE -1) { // show only 5 sec after last disc
         y = 10 + 11 * DISCOVERED_NODES_TABLE_SIZE;
-        display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
+        snprintf(tmp, sizeof(tmp), "discover: %s", PRESS_LABEL);
+        display.drawTextCentered(display.width() / 2, y, tmp);
       }
 #endif
 #ifndef UI_NO_HIBERNATE
@@ -552,7 +597,8 @@ public:
       } else {
         display.setColor(UIColor::secondary_txt);
         display.drawXbm((display.width() - 32) / 2, 18, power_icon, 32, 32);
-        display.drawTextCentered(display.width() / 2, 64 - 11, "hibernate:" PRESS_LABEL);
+        snprintf(tmp, sizeof(tmp), "hibernate: %s", PRESS_LABEL);
+        display.drawTextCentered(display.width() / 2, 64 - 11, tmp);
       }
 #endif
     }
@@ -733,6 +779,9 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #endif
 #if defined(BACKLIGHT_BTN)
   backlight_btn.begin();
+#endif
+#if defined(UI_HAS_ROTARY_INPUT)
+  ui_rotary_input.begin();
 #endif
 
   _node_prefs = node_prefs;
@@ -919,6 +968,11 @@ void UITask::shutdown(bool restart){
 }
 
 bool UITask::isButtonPressed() const {
+#if defined(UI_HAS_ROTARY_INPUT)
+  if (ui_rotary_input.isButtonPressed()) {
+    return true;
+  }
+#endif
 #ifdef PIN_USER_BTN
   return user_btn.isPressed();
 #else
@@ -928,13 +982,27 @@ bool UITask::isButtonPressed() const {
 
 void UITask::loop() {
   char c = 0;
+#if defined(UI_HAS_ROTARY_INPUT)
+  RotaryInputEvent rotaryEv = ui_rotary_input.poll();
+  bool rotaryUsesUserButton = false;
+#if UI_HAS_JOYSTICK || defined(PIN_USER_BTN)
+  rotaryUsesUserButton = ui_rotary_input.buttonPin() == user_btn.getPin();
+#endif
+#endif
 #if UI_HAS_JOYSTICK
-  int ev = user_btn.check();
-  if (ev == BUTTON_EVENT_CLICK) {
-    c = checkDisplayOn(KEY_ENTER);
-  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
-    c = handleLongPress(KEY_ENTER);  // REVISIT: could be mapped to different key code
+  int ev = BUTTON_EVENT_NONE;
+#if defined(UI_HAS_ROTARY_INPUT)
+  if (!rotaryUsesUserButton) {
+#endif
+    ev = user_btn.check();
+    if (ev == BUTTON_EVENT_CLICK) {
+      c = checkDisplayOn(KEY_ENTER);
+    } else if (ev == BUTTON_EVENT_LONG_PRESS) {
+      c = handleLongPress(KEY_ENTER);  // REVISIT: could be mapped to different key code
+    }
+#if defined(UI_HAS_ROTARY_INPUT)
   }
+#endif
   ev = joystick_left.check();
   if (ev == BUTTON_EVENT_CLICK) {
     c = checkDisplayOn(KEY_LEFT);
@@ -952,36 +1020,50 @@ void UITask::loop() {
     c = handleTripleClick(KEY_SELECT);
   }
 #elif defined(PIN_USER_BTN)
-  int ev = user_btn.check();
-  #ifdef UI_HAS_NAV_INPUT
-  if (ev == BUTTON_EVENT_CLICK) {
-    c = checkDisplayOn(KEY_ENTER);
-  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
-    display.turnOff(true);
-  } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
-    c = handleDoubleClick(KEY_SELECT);
-  } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
-    c = handleTripleClick(KEY_SELECT);
-  }
-  #else
-  if (ev == BUTTON_EVENT_CLICK) {
-    c = checkDisplayOn(KEY_NEXT);
-  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
-    c = handleLongPress(KEY_ENTER);
-  } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
-    c = handleDoubleClick(KEY_PREV);
-  } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
-    c = handleTripleClick(KEY_SELECT);
-  }
-  #endif  
+#if defined(UI_HAS_ROTARY_INPUT)
+  if (!rotaryUsesUserButton) {
+#endif
+    int ev = user_btn.check();
+#ifdef UI_HAS_NAV_INPUT
+    if (ev == BUTTON_EVENT_CLICK) {
+      c = checkDisplayOn(KEY_ENTER);
+    } else if (ev == BUTTON_EVENT_LONG_PRESS) {
+      display.turnOff(true);
+    } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
+      c = handleDoubleClick(KEY_SELECT);
+    } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
+      c = handleTripleClick(KEY_SELECT);
+    }
+#else
+    if (ev == BUTTON_EVENT_CLICK) {
+      c = checkDisplayOn(KEY_NEXT);
+    } else if (ev == BUTTON_EVENT_LONG_PRESS) {
+      c = handleLongPress(KEY_ENTER);
+    } else if (ev == BUTTON_EVENT_DOUBLE_CLICK) {
+      c = handleDoubleClick(KEY_PREV);
+    } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
+      c = handleTripleClick(KEY_SELECT);
+    }
 #endif
 #if defined(UI_HAS_ROTARY_INPUT)
-  RotaryInputEvent rotaryEv = rotary_input.poll();
-  if (c == 0 && _display != NULL) {
-    if (rotaryEv == RotaryInputEvent::Next) {
-      c = checkDisplayOn(KEY_NEXT);
-    } else if (rotaryEv == RotaryInputEvent::Prev) {
-      c = checkDisplayOn(KEY_PREV);
+  }
+#endif
+#endif
+#if defined(UI_HAS_ROTARY_INPUT)
+  if (c == 0) {
+    if (rotaryEv == RotaryInputEvent::Select) {
+      c = checkDisplayOn(KEY_ENTER);
+    } else if (rotaryEv == RotaryInputEvent::LongPress) {
+      c = handleLongPress(KEY_ENTER);
+    } else if (rotaryEv == RotaryInputEvent::Next || rotaryEv == RotaryInputEvent::Prev) {
+#if UI_ROTARY_INPUT_GPIO
+      if (_display != NULL && _display->isOn()) {
+        c = rotaryEv == RotaryInputEvent::Next ? KEY_NEXT : KEY_PREV;
+      }
+#else
+      // Preserve display wake behavior for variant-provided rotary backends.
+      c = checkDisplayOn(rotaryEv == RotaryInputEvent::Next ? KEY_NEXT : KEY_PREV);
+#endif
     }
   }
 #endif
@@ -1214,3 +1296,5 @@ void UITask::toggleBuzzer() {
     _next_refresh = 0;  // trigger refresh
   #endif
 }
+
+#endif // DISPLAY_CLASS
