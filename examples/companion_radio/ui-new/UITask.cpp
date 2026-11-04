@@ -780,7 +780,7 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #if defined(BACKLIGHT_BTN)
   backlight_btn.begin();
 #endif
-#if defined(UI_HAS_ROTARY_INPUT)
+#if UI_ROTARY_INPUT_GPIO
   ui_rotary_input.begin();
 #endif
 
